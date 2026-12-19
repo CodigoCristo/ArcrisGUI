@@ -525,7 +525,7 @@ clear
 # Instalación de herramientas necesarias
 sleep 3
 install_pacman_livecd_with_retry "reflector"
-install_pacman_livecd_with_retry "python3"
+install_pacman_livecd_with_retry "python"
 install_pacman_livecd_with_retry "rsync"
 clear
 
@@ -704,14 +704,7 @@ echo ""
 install_pacstrap_with_retry "base"
 install_pacstrap_with_retry "base-devel"
 install_pacstrap_with_retry "lsb-release"
-install_pacstrap_with_retry "reflector"
-install_pacstrap_with_retry "python3"
-install_pacstrap_with_retry "rsync"
-install_pacstrap_with_retry "nano"
-install_pacstrap_with_retry "xdg-user-dirs"
-install_pacstrap_with_retry "curl"
-install_pacstrap_with_retry "wget"
-install_pacstrap_with_retry "git"
+
 clear
 
 
@@ -988,7 +981,18 @@ sleep 3
 install_aur_with_retry "yay"
 install_aur_with_retry "alsi"
 sleep 2
+clear
+# Actualización del sistema instalado
+update_system_chroot
 install_pacman_chroot_with_retry "fastfetch"
+install_pacman_chroot_with_retry "reflector"
+install_pacman_chroot_with_retry "python"
+install_pacman_chroot_with_retry "rsync"
+install_pacman_chroot_with_retry "nano"
+install_pacman_chroot_with_retry "xdg-user-dirs"
+install_pacman_chroot_with_retry "curl"
+install_pacman_chroot_with_retry "wget"
+install_pacman_chroot_with_retry "git"
 
 sleep 2
 clear
