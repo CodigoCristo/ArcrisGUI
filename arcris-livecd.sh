@@ -50,8 +50,6 @@ PAQUETES=(
 PAQUETES_GRAFICO=(
     xorg-server xorg-xinit xf86-input-libinput
     openbox                # gestor de ventanas mínimo
-    picom                  # compositor: sin él no hay esquinas redondeadas, sombras
-                           # ni menús con su forma (se ven como rectángulos planos)
     xorg-xsetroot          # puntero normal también fuera de las ventanas
     mesa                   # OpenGL
 )
@@ -150,11 +148,8 @@ if [ -s "$OPENBOX_RC" ]; then
 else
     openbox &
 fi
-# Compositor por software (xrender): funciona en cualquier máquina virtual.
-# Sin archivo de configuración: ni sombras ni animaciones propias, solo la
-# transparencia que GTK necesita para dibujar ventanas y menús redondeados.
-picom --config /dev/null --backend xrender >/dev/null 2>&1 &
-sleep 1
+# Sin compositor a propósito (más ligero): las ventanas y los menús salen con
+# esquinas rectas en vez de redondeadas.
 cd "$ARCRIS_CARPETA" && ./build/src/arcris
 EOF
     chmod +x "$XINITRC"
