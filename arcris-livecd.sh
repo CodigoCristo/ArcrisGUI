@@ -1,0 +1,134 @@
+#!/bin/bash
+# ================================================================================================
+# arcris-livecd.sh — Abre el instalador Arcris desde un LiveCD de Arch Linux
+# ================================================================================================
+# Instala solo lo necesario para compilar y abrir el programa, descarga la rama
+# "test", compila y lo abre.
+#
+# Uso, desde el LiveCD y como root:
+#
+#   curl -fsSL https://raw.githubusercontent.com/CodigoCristo/ArcrisGUI/test/arcris-livecd.sh | bash
+#
+# o, con el repositorio ya descargado:   ./arcris-livecd.sh
+#
+# Variables opcionales:
+#   ARCRIS_RAMA      rama a descargar (test)
+#   ARCRIS_CARPETA   dónde descargarla (/root/ArcrisGUI)
+#
+# La máquina virtual necesita unos 4GB de RAM: en un LiveCD todo lo que se
+# instala vive en la memoria.
+
+set -u
+
+ARCRIS_REPO="${ARCRIS_REPO:-https://github.com/CodigoCristo/ArcrisGUI.git}"
+ARCRIS_RAMA="${ARCRIS_RAMA:-test}"
+ARCRIS_CARPETA="${ARCRIS_CARPETA:-/root/ArcrisGUI}"
+
+# ── Paquetes ───────────────────────────────────────────────────────────────────
+# Lo demás que usa el instalador (pacstrap, parted, cryptsetup, lvm2…) ya viene
+# en el LiveCD de Arch.
+PAQUETES=(
+    # Para compilar
+    gcc pkgconf meson ninja git
+    # El programa
+    gtk4 libadwaita        # interfaz
+    vte4                   # terminal del registro detallado
+    libsoup3               # zona horaria e idioma por internet
+    udisks2                # lista de discos y particiones
+    fcitx5-configtool      # trae kbd-layout-viewer5: el botón que muestra el teclado
+    xorg-setxkbmap         # aplica al momento el teclado elegido
+    # El instalador
+    reflector              # elige los mirrors más rápidos
+    unzip                  # descomprime la configuración de i3 y Mango
+)
+
+# Solo si el LiveCD no tiene entorno gráfico (el ISO oficial de Arch no lo trae):
+# sin él no hay dónde abrir la ventana.
+PAQUETES_GRAFICO=(
+    xorg-server xorg-xinit xf86-input-libinput
+    openbox                # gestor de ventanas mínimo
+    mesa                   # OpenGL
+)
+
+ROJO='\033[1;31m'; VERDE='\033[0;32m'; CIAN='\033[0;36m'; NORMAL='\033[0m'
+paso()  { echo ""; echo -e "${VERDE}==> $*${NORMAL}"; }
+info()  { echo -e "${CIAN}    $*${NORMAL}"; }
+fatal() { echo ""; echo -e "${ROJO}✗ ERROR: $*${NORMAL}" >&2; exit 1; }
+
+[ "$EUID" -eq 0 ] || fatal "Hay que ejecutarlo como root (en el LiveCD de Arch ya lo eres)"
+command -v pacman >/dev/null 2>&1 || fatal "Este script es para un LiveCD de Arch Linux"
+curl -fsS --max-time 15 -o /dev/null https://archlinux.org \
+    || fatal "No hay conexión a internet. Con WiFi usa: iwctl"
+
+# ── 1. Espacio de trabajo ──────────────────────────────────────────────────────
+# El ISO de Arch guarda lo que se instala en memoria y solo reserva 256MiB.
+if mountpoint -q /run/archiso/cowspace 2>/dev/null; then
+    RAM_MIB=$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo)
+    COW_MIB=$(( RAM_MIB * 70 / 100 ))
+    [ "$COW_MIB" -gt 4096 ] && COW_MIB=4096
+    [ "$COW_MIB" -ge 2000 ] || fatal "La máquina solo tiene ${RAM_MIB}MiB de memoria: dale al menos 4GB"
+    paso "Ampliando el espacio de trabajo del LiveCD a ${COW_MIB}MiB"
+    mount -o "remount,size=${COW_MIB}M" /run/archiso/cowspace || fatal "No se pudo ampliar el espacio de trabajo"
+fi
+
+# ── 2. Dependencias ────────────────────────────────────────────────────────────
+HAY_GRAFICO=false
+if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; then
+    HAY_GRAFICO=true
+else
+    PAQUETES+=("${PAQUETES_GRAFICO[@]}")
+fi
+
+paso "Instalando dependencias"
+pacman -Sy --noconfirm archlinux-keyring || fatal "No se pudo actualizar la lista de paquetes"
+pacman -S --noconfirm --needed "${PAQUETES[@]}" || fatal "No se pudieron instalar las dependencias"
+pacman -Scc --noconfirm >/dev/null 2>&1 || true     # liberar la memoria de las descargas
+
+# ── 3. Código ──────────────────────────────────────────────────────────────────
+# Si este script está dentro del repositorio, se usa esa carpeta tal como está.
+AQUI=""
+if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+    AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fi
+
+if [ -n "$AQUI" ] && [ -f "$AQUI/meson.build" ] && [ -f "$AQUI/data/bash/install.sh" ]; then
+    ARCRIS_CARPETA="$AQUI"
+    paso "Usando el código de $ARCRIS_CARPETA"
+elif [ -d "$ARCRIS_CARPETA/.git" ]; then
+    paso "Actualizando $ARCRIS_CARPETA (rama $ARCRIS_RAMA)"
+    git -C "$ARCRIS_CARPETA" fetch --depth 1 origin "$ARCRIS_RAMA" \
+        && git -C "$ARCRIS_CARPETA" checkout -q -B "$ARCRIS_RAMA" FETCH_HEAD \
+        || fatal "No se pudo actualizar la rama $ARCRIS_RAMA"
+else
+    paso "Descargando Arcris (rama $ARCRIS_RAMA)"
+    git clone --depth 1 --branch "$ARCRIS_RAMA" "$ARCRIS_REPO" "$ARCRIS_CARPETA" \
+        || fatal "No se pudo descargar la rama $ARCRIS_RAMA"
+fi
+
+cd "$ARCRIS_CARPETA" || fatal "No se puede entrar en $ARCRIS_CARPETA"
+[ -f data/bash/lib/comun.sh ] || fatal "La rama $ARCRIS_RAMA no tiene el instalador nuevo (falta data/bash/lib)"
+
+# ── 4. Compilar ────────────────────────────────────────────────────────────────
+paso "Compilando"
+[ -f build/build.ninja ] || { rm -rf build; meson setup build || fatal "meson setup falló"; }
+ninja -C build || fatal "La compilación falló"
+
+# ── 5. Abrir ───────────────────────────────────────────────────────────────────
+# Hay que lanzarlo desde la raíz del repositorio: ahí busca data/bash/install.sh.
+paso "Abriendo el instalador"
+if [ "$HAY_GRAFICO" = true ]; then
+    ./build/src/arcris
+else
+    XINITRC="$(mktemp /tmp/arcris-xinitrc.XXXXXX)"
+    cat > "$XINITRC" << EOF
+#!/bin/sh
+openbox &
+cd "$ARCRIS_CARPETA" && ./build/src/arcris
+EOF
+    chmod +x "$XINITRC"
+    startx "$XINITRC" -- :0 "vt${XDG_VTNR:-1}"
+    rm -f "$XINITRC"
+fi
+
+info "Registro de la instalación: $HOME/install.log"
+info "Para volver a abrirlo: cd $ARCRIS_CARPETA && ./arcris-livecd.sh"
