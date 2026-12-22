@@ -37,6 +37,7 @@ PAQUETES=(
     udisks2                # lista de discos y particiones
     fcitx5-configtool      # trae kbd-layout-viewer5: el botón que muestra el teclado
     xorg-setxkbmap         # aplica al momento el teclado elegido
+    noto-fonts-emoji       # emojis del registro de la instalación (📦 🔄 ✅…)
     # El instalador
     reflector              # elige los mirrors más rápidos
     unzip                  # descomprime la configuración de i3 y Mango
@@ -47,6 +48,8 @@ PAQUETES=(
 PAQUETES_GRAFICO=(
     xorg-server xorg-xinit xf86-input-libinput
     openbox                # gestor de ventanas mínimo
+    picom                  # compositor: sin él no hay esquinas redondeadas, sombras
+                           # ni menús con su forma (se ven como rectángulos planos)
     mesa                   # OpenGL
 )
 
@@ -123,6 +126,11 @@ else
     cat > "$XINITRC" << EOF
 #!/bin/sh
 openbox &
+# Compositor por software (xrender): funciona en cualquier máquina virtual.
+# Sin archivo de configuración: ni sombras ni animaciones propias, solo la
+# transparencia que GTK necesita para dibujar ventanas y menús redondeados.
+picom --config /dev/null --backend xrender >/dev/null 2>&1 &
+sleep 1
 cd "$ARCRIS_CARPETA" && ./build/src/arcris
 EOF
     chmod +x "$XINITRC"
