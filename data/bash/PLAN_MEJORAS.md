@@ -207,6 +207,9 @@ Detalles:
 - **Raíz cifrada sin `/boot`**: en UEFI, si la partición EFI mide al menos 300MiB
   se monta en `/boot` en lugar de `/boot/efi`. Si no, se detiene antes de empezar.
 - Lo mismo se hace cuando el gestor de arranque es systemd-boot o Limine.
+- **BIOS + Limine**: si la partición `/boot` del diseño se va a formatear y no es FAT32, se
+  formatea en FAT32 (`_manual_adaptar_boot`), porque Limine solo lee FAT. Si `/boot` se conserva
+  sin formatear, se instala GRUB y se avisa.
 
 Combinaciones de cifrado admitidas para la raíz:
 

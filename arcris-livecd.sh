@@ -37,7 +37,7 @@ PAQUETES=(
     vte4                   # terminal del registro detallado
     libsoup3               # zona horaria e idioma por internet
     udisks2                # lista de discos y particiones
-    fcitx5-configtool      # trae kbd-layout-viewer5: el botón que muestra el teclado
+    libgnomekbd            # trae gkbd-keyboard-display: el botón que muestra el teclado
     xorg-setxkbmap         # aplica al momento el teclado elegido
     noto-fonts-emoji       # emojis del registro de la instalación (📦 🔄 ✅…)
     # El instalador
@@ -137,14 +137,6 @@ else
         cp /etc/xdg/openbox/rc.xml "$OPENBOX_RC" 2>/dev/null || true
     fi
 
-    # El visor de teclado es de Qt: con el tema de plataforma gtk3 (ya viene con
-    # qt6-base y gtk3) toma los colores oscuros de GTK en vez del gris claro.
-    if [ ! -f "$HOME/.config/gtk-3.0/settings.ini" ]; then
-        mkdir -p "$HOME/.config/gtk-3.0"
-        printf '[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-cursor-theme-name=Adwaita\ngtk-cursor-theme-size=%s\n' \
-            "$ARCRIS_CURSOR" > "$HOME/.config/gtk-3.0/settings.ini"
-    fi
-
     XINITRC="$(mktemp /tmp/arcris-xinitrc.XXXXXX)"
     cat > "$XINITRC" << EOF
 #!/bin/sh
@@ -152,8 +144,6 @@ else
 export XCURSOR_THEME=Adwaita
 export XCURSOR_SIZE=$ARCRIS_CURSOR
 xsetroot -cursor_name left_ptr
-# Aspecto oscuro para las ventanas de Qt (visor de teclado)
-export QT_QPA_PLATFORMTHEME=gtk3
 
 if [ -s "$OPENBOX_RC" ]; then
     openbox --config-file "$OPENBOX_RC" &

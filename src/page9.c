@@ -8,6 +8,7 @@
 #include <sys/types.h>
 #include <time.h>
 #include <gio/gio.h>
+#include <vte/vte.h>
 
 // g_application_quit devuelve void: no puede usarse directamente como
 // GSourceFunc (valor de retorno indefinido).
@@ -70,6 +71,7 @@ void page9_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     g_page9_data->shutdown_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "shutdown_button"));
     g_page9_data->restart_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "restart_button"));
     g_page9_data->exit_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "exit_button"));
+    g_page9_data->log_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "log_button"));
     
     LOG_INFO("DEBUG: Widgets obtenidos - success_icon=%p, completion_message=%p, shutdown_button=%p, restart_button=%p, exit_button=%p",
              g_page9_data->success_icon, g_page9_data->completion_message, 
@@ -116,6 +118,9 @@ void page9_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
                      G_CALLBACK(on_restart_button_clicked), g_page9_data);
     g_signal_connect(g_page9_data->exit_button, "clicked", 
                      G_CALLBACK(on_exit_button_clicked), g_page9_data);
+    if (g_page9_data->log_button)
+        g_signal_connect(g_page9_data->log_button, "clicked",
+                         G_CALLBACK(on_log_button_clicked), g_page9_data);
     
     // Marcar como inicializada
     g_page9_data->is_initialized = TRUE;
@@ -318,6 +323,63 @@ void on_restart_button_clicked(GtkButton *button, gpointer user_data)
 }
 
 // Callback del botón salir
+// "Ver registro": muestra ~/install.log en un diálogo. El archivo es la salida
+// de la terminal tal cual (colores y emojis incluidos), así que se vuelca en
+// una terminal de solo lectura y se ve igual que durante la instalación.
+void on_log_button_clicked(GtkButton *button, gpointer user_data)
+{
+    (void)user_data;
+
+    gchar *log_path = g_build_filename(g_get_home_dir(), "install.log", NULL);
+    gchar *log_content = NULL;
+    gsize log_length = 0;
+
+    GtkWidget *terminal = vte_terminal_new();
+    VteTerminal *vte = VTE_TERMINAL(terminal);
+
+    vte_terminal_set_scrollback_lines(vte, -1);          // todo el registro
+    vte_terminal_set_input_enabled(vte, FALSE);
+    vte_terminal_set_scroll_on_output(vte, FALSE);
+    vte_terminal_set_audible_bell(vte, FALSE);
+    vte_terminal_set_cursor_blink_mode(vte, VTE_CURSOR_BLINK_OFF);
+
+    // Mismo aspecto que el registro detallado de la instalación
+    GdkRGBA fg_color, bg_color;
+    gdk_rgba_parse(&fg_color, "#FFFFFF");
+    gdk_rgba_parse(&bg_color, "#1E1E1E");
+    vte_terminal_set_colors(vte, &fg_color, &bg_color, NULL, 0);
+
+    PangoFontDescription *font_desc = pango_font_description_from_string("Monospace 11");
+    vte_terminal_set_font(vte, font_desc);
+    pango_font_description_free(font_desc);
+
+    if (g_file_get_contents(log_path, &log_content, &log_length, NULL)) {
+        vte_terminal_feed(vte, log_content, (gssize)log_length);
+        g_free(log_content);
+    } else {
+        const gchar *message = i18n_t("(No se pudo leer el archivo de registro.)");
+        vte_terminal_feed(vte, message, -1);
+    }
+    g_free(log_path);
+
+    GtkWidget *scrolled = gtk_scrolled_window_new();
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled),
+                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), terminal);
+    gtk_widget_set_vexpand(scrolled, TRUE);
+
+    GtkWidget *toolbar_view = adw_toolbar_view_new();
+    adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(toolbar_view), adw_header_bar_new());
+    adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(toolbar_view), scrolled);
+
+    AdwDialog *dialog = adw_dialog_new();
+    adw_dialog_set_title(dialog, i18n_t("Registro de la instalación"));
+    adw_dialog_set_content_width(dialog, 1000);
+    adw_dialog_set_content_height(dialog, 640);
+    adw_dialog_set_child(dialog, toolbar_view);
+    adw_dialog_present(dialog, GTK_WIDGET(button));
+}
+
 void on_exit_button_clicked(GtkButton *button, gpointer user_data)
 {
     LOG_INFO("Botón 'Salir' presionado");
@@ -872,6 +934,12 @@ void page9_update_language(void)
             i18n_t("Salir"));
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page9_data->exit_button),
             i18n_t("Salir del instalador"));
+    }
+    if (g_page9_data->log_button) {
+        gtk_button_set_label(g_page9_data->log_button,
+            i18n_t("Ver registro"));
+        gtk_widget_set_tooltip_text(GTK_WIDGET(g_page9_data->log_button),
+            i18n_t("Ver el registro completo de la instalación"));
     }
     if (g_page9_data->info_label)
         gtk_label_set_text(g_page9_data->info_label,

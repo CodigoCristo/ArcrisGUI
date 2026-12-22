@@ -820,11 +820,12 @@ static gboolean page2_is_valid_layout_name(const gchar *layout)
     return TRUE;
 }
 
-// Lanza un programa sin esperar por él y sin pasar por una shell
-static void page2_spawn_detached(const gchar * const *argv)
+// Lanza un programa sin esperar por él y sin pasar por una shell.
+// envp: entorno del programa, o NULL para heredar el del instalador.
+static void page2_spawn_detached(const gchar * const *argv, gchar **envp)
 {
     GError *error = NULL;
-    if (!g_spawn_async(NULL, (gchar **)argv, NULL,
+    if (!g_spawn_async(NULL, (gchar **)argv, envp,
                        G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
                        G_SPAWN_STDERR_TO_DEV_NULL,
                        NULL, NULL, NULL, &error)) {
@@ -832,6 +833,33 @@ static void page2_spawn_detached(const gchar * const *argv)
                     error ? error->message : "error desconocido");
         g_clear_error(&error);
     }
+}
+
+// Abre el visor que dibuja la distribución de teclado `layout`.
+// Se usa el primero que esté instalado; los dos aceptan «-l distribución»:
+//   gkbd-keyboard-display   libgnomekbd (GTK)
+//   kbd-layout-viewer5      fcitx5-configtool (Qt)
+static void page2_open_layout_viewer(const gchar *layout)
+{
+    static const gchar * const viewers[] = { "gkbd-keyboard-display", "kbd-layout-viewer5" };
+
+    for (guint i = 0; i < G_N_ELEMENTS(viewers); i++) {
+        gchar *program = g_find_program_in_path(viewers[i]);
+        if (!program) continue;
+
+        // El instalador es oscuro: que el visor (GTK3) también lo sea
+        gchar **envp = g_environ_setenv(g_get_environ(), "GTK_THEME", "Adwaita:dark", TRUE);
+        const gchar *argv[] = { program, "-l", layout, NULL };
+
+        page2_spawn_detached(argv, envp);
+        LOG_INFO("Visor de teclado: %s -l %s", viewers[i], layout);
+
+        g_strfreev(envp);
+        g_free(program);
+        return;
+    }
+
+    LOG_WARNING("No hay visor de teclado instalado (libgnomekbd o fcitx5-configtool)");
 }
 
 // Función para abrir la aplicación de visualización de teclado
@@ -850,13 +878,11 @@ void open_tecla(GtkButton *button, gpointer user_data)
     if (!page2_is_valid_layout_name(keyboard_layout)) return;
 
     // Visor de la distribución seleccionada
-    const gchar *viewer_argv[] = { "kbd-layout-viewer5", "-l", keyboard_layout, NULL };
-    page2_spawn_detached(viewer_argv);
-    g_print("Abriendo visualización de teclado para: %s\n", keyboard_layout);
+    page2_open_layout_viewer(keyboard_layout);
 
     // Aplicar la distribución en la sesión actual (-n: nunca pedir contraseña)
     const gchar *xkb_argv[] = { "sudo", "-n", "setxkbmap", keyboard_layout, NULL };
-    page2_spawn_detached(xkb_argv);
+    page2_spawn_detached(xkb_argv, NULL);
     g_print("Configurando teclado X11: %s\n", keyboard_layout);
 }
 

@@ -32,6 +32,7 @@
 #
 # Orden de trabajo de partition_manual:
 #   1. _manual_leer                  pasa las entradas a listas
+#      _manual_adaptar_boot          /boot en FAT32 si el gestor de arranque lo exige
 #   2. _manual_validar               comprueba que el diseño se puede aplicar (no toca el disco)
 #   3. _manual_aplicar_tabla         borra, agranda y crea particiones
 #   4. _manual_preparar_volumenes    cifrado LUKS y LVM → lista de volúmenes finales
@@ -79,6 +80,33 @@ _manual_leer() {
         ML_MONTAJE[i]="$montaje";   ML_ETIQUETA[i]="$etiqueta"; ML_CIFRADO[i]="$cifrado"
         ML_CLAVE[i]="${MANUAL_LV_KEYS[i]:-}"
         i=$(( i + 1 ))
+    done
+}
+
+# ------------------------------------------------------------------------------------------------
+# 1b. Adaptar /boot al gestor de arranque (no toca el disco)
+# ------------------------------------------------------------------------------------------------
+# Limine solo lee los kernels de una partición FAT. En BIOS eso obliga a que
+# /boot sea FAT32 (en UEFI ya se usa la partición EFI). El gestor se elige
+# después de diseñar las particiones, así que el editor no puede saberlo: si
+# la partición /boot del diseño se va a formatear, aquí se pasa a FAT32, igual
+# que hace el particionado automático. Si se conserva sin formatear no se
+# toca, y el paso 5 instalará GRUB y lo avisará.
+_manual_adaptar_boot() {
+    [ "${BOOTLOADER:-grub}" = "limine" ] || return 0
+    [ "$FIRMWARE_TYPE" != "UEFI" ] || return 0
+
+    local i
+    for i in "${!MP_NUM[@]}"; do
+        [ "${MP_MONTAJE[i]}" = "/boot" ] || continue
+        [ "${MP_FS[i]}" = "fat32" ] && continue
+
+        if [ "${MP_FORMATEAR[i]}" = "yes" ]; then
+            aviso "Limine solo lee particiones FAT: /boot se formateará en FAT32 en vez de ${MP_FS[i]}"
+            MP_FS[i]="fat32"
+        else
+            aviso "Limine solo lee particiones FAT y /boot (${MP_FS[i]}) se conserva sin formatear: se instalará GRUB"
+        fi
     done
 }
 
@@ -966,6 +994,7 @@ partition_manual() {
     disco_reiniciar_resultado
 
     _manual_leer
+    _manual_adaptar_boot
     _manual_validar
     _manual_aplicar_tabla
     _manual_preparar_volumenes

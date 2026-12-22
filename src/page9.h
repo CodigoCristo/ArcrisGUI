@@ -24,6 +24,7 @@ typedef struct _Page9Data {
     GtkButton *shutdown_button;
     GtkButton *restart_button;
     GtkButton *exit_button;
+    GtkButton *log_button;      // "Ver registro"
     
     // Estado de la página
     gboolean is_initialized;
@@ -49,6 +50,7 @@ void page9_fade_in_elements(Page9Data *data);
 void on_shutdown_button_clicked(GtkButton *button, gpointer user_data);
 void on_restart_button_clicked(GtkButton *button, gpointer user_data);
 void on_exit_button_clicked(GtkButton *button, gpointer user_data);
+void on_log_button_clicked(GtkButton *button, gpointer user_data);
 
 
 
