@@ -14,6 +14,7 @@
 # Variables opcionales:
 #   ARCRIS_RAMA      rama a descargar (test)
 #   ARCRIS_CARPETA   dónde descargarla (/root/ArcrisGUI)
+#   ARCRIS_CURSOR    tamaño del puntero del ratón: 24, 32, 48, 64 o 96 (48)
 #
 # La máquina virtual necesita unos 4GB de RAM: en un LiveCD todo lo que se
 # instala vive en la memoria.
@@ -23,6 +24,7 @@ set -u
 ARCRIS_REPO="${ARCRIS_REPO:-https://github.com/CodigoCristo/ArcrisGUI.git}"
 ARCRIS_RAMA="${ARCRIS_RAMA:-test}"
 ARCRIS_CARPETA="${ARCRIS_CARPETA:-/root/ArcrisGUI}"
+ARCRIS_CURSOR="${ARCRIS_CURSOR:-48}"
 
 # ── Paquetes ───────────────────────────────────────────────────────────────────
 # Lo demás que usa el instalador (pacstrap, parted, cryptsetup, lvm2…) ya viene
@@ -50,6 +52,7 @@ PAQUETES_GRAFICO=(
     openbox                # gestor de ventanas mínimo
     picom                  # compositor: sin él no hay esquinas redondeadas, sombras
                            # ni menús con su forma (se ven como rectángulos planos)
+    xorg-xsetroot          # puntero normal también fuera de las ventanas
     mesa                   # OpenGL
 )
 
@@ -122,10 +125,41 @@ paso "Abriendo el instalador"
 if [ "$HAY_GRAFICO" = true ]; then
     ./build/src/arcris
 else
+    # Barras de título oscuras para las ventanas que no dibujan la suya (el
+    # visor de teclado): el tema por defecto de openbox es azul claro.
+    OPENBOX_RC="$(mktemp /tmp/arcris-openbox.XXXXXX)"
+    if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Onyx/openbox-3 ]; then
+        # Solo el primer <name> de la sección <theme>: los siguientes son fuentes
+        awk '/<theme>/ { en_tema = 1 }
+             en_tema && !hecho && /<name>/ { sub(/<name>[^<]*<\/name>/, "<name>Onyx</name>"); hecho = 1 }
+             { print }' /etc/xdg/openbox/rc.xml > "$OPENBOX_RC"
+    else
+        cp /etc/xdg/openbox/rc.xml "$OPENBOX_RC" 2>/dev/null || true
+    fi
+
+    # El visor de teclado es de Qt: con el tema de plataforma gtk3 (ya viene con
+    # qt6-base y gtk3) toma los colores oscuros de GTK en vez del gris claro.
+    if [ ! -f "$HOME/.config/gtk-3.0/settings.ini" ]; then
+        mkdir -p "$HOME/.config/gtk-3.0"
+        printf '[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-cursor-theme-name=Adwaita\ngtk-cursor-theme-size=%s\n' \
+            "$ARCRIS_CURSOR" > "$HOME/.config/gtk-3.0/settings.ini"
+    fi
+
     XINITRC="$(mktemp /tmp/arcris-xinitrc.XXXXXX)"
     cat > "$XINITRC" << EOF
 #!/bin/sh
-openbox &
+# Puntero del ratón: tema Adwaita y un tamaño que se vea bien
+export XCURSOR_THEME=Adwaita
+export XCURSOR_SIZE=$ARCRIS_CURSOR
+xsetroot -cursor_name left_ptr
+# Aspecto oscuro para las ventanas de Qt (visor de teclado)
+export QT_QPA_PLATFORMTHEME=gtk3
+
+if [ -s "$OPENBOX_RC" ]; then
+    openbox --config-file "$OPENBOX_RC" &
+else
+    openbox &
+fi
 # Compositor por software (xrender): funciona en cualquier máquina virtual.
 # Sin archivo de configuración: ni sombras ni animaciones propias, solo la
 # transparencia que GTK necesita para dibujar ventanas y menús redondeados.
@@ -135,7 +169,7 @@ cd "$ARCRIS_CARPETA" && ./build/src/arcris
 EOF
     chmod +x "$XINITRC"
     startx "$XINITRC" -- :0 "vt${XDG_VTNR:-1}"
-    rm -f "$XINITRC"
+    rm -f "$XINITRC" "$OPENBOX_RC"
 fi
 
 info "Registro de la instalación: $HOME/install.log"

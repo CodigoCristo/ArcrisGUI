@@ -3762,25 +3762,22 @@ window_add_initial (PeWindow *win, guint fs, guint mount, gint64 mib)
 }
 
 /* Diseño de partida, proporcional al disco real:
- *   UEFI  -> tabla GPT: /boot/efi (FAT32) + swap + / [+ /home]
- *   BIOS  -> tabla MBR:                     swap + / [+ /home]
- * Es solo una propuesta: el usuario puede cambiarlo todo. */
+ *   UEFI  -> tabla GPT: /boot/efi (FAT32) + / [+ /home]
+ *   BIOS  -> tabla MBR:                     / [+ /home]
+ * Sin swap: quien la quiera la añade. Es solo una propuesta: el usuario
+ * puede cambiarlo todo. */
 static void
 window_load_initial (PeWindow *win)
 {
   const gint64 GIB = 1024;
   gint64 left = win->total_mib;
-  gint64 efi, swap, root;
+  gint64 efi, root;
 
   window_clear_rows (win);
   win->table_type = win->is_uefi ? TABLE_GPT : TABLE_MBR;
 
   efi = win->is_uefi ? MIN (GIB, left / 4) : 0;
   left -= efi;
-
-  /* Swap solo si el disco tiene sitio de sobra */
-  swap = left >= 24 * GIB ? 2 * GIB : 0;
-  left -= swap;
 
   /* Con disco suficiente se separa /home; si no, todo para la raíz */
   if (left >= 60 * GIB)
@@ -3791,7 +3788,6 @@ window_load_initial (PeWindow *win)
     root = left;
 
   window_add_initial (win, FS_FAT32, MOUNT_EFI, efi);
-  window_add_initial (win, FS_SWAP, MOUNT_NONE, swap);
   window_add_initial (win, FS_EXT4, index_of (MOUNT_NAMES, "/"), root);
   window_add_initial (win, FS_EXT4, index_of (MOUNT_NAMES, "/home"), left - root);
 

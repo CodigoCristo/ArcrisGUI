@@ -106,7 +106,7 @@ Recogido del código C (todas las llamadas que escriben variables) y de dos
 | `FILESYSTEM_TYPE` | `ext4` \| `btrfs` \| `xfs` | siempre |
 | `HOME_PARTITION` | `no` \| `subvolume` \| `partition` | siempre |
 | `ROOT_SIZE`, `SWAP_CUSTOM_SIZE` | entero, en **GB** | siempre |
-| `SWAP_TYPE` | `zram` \| `half` \| `equal` \| `custom` \| `none` | siempre |
+| `SWAP_TYPE` | `zram` \| `half` \| `equal` \| `custom` \| `none` | siempre; solo se usa en particionado automático (en manual no se añade zram ni swap: solo lo diseñado en el editor) |
 | `ENCRYPTION`, `ENCRYPTION_KEY` | `true`/`false`, clave | siempre |
 | `USER`, `PASSWORD_USER`, `PASSWORD_ROOT`, `HOSTNAME` | texto | al pasar por la página de usuario |
 | `INSTALLATION_TYPE` | `TERMINAL` \| `DESKTOP` \| `WINDOW_MANAGER` | siempre |

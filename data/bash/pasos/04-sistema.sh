@@ -142,9 +142,13 @@ fi
 
 # ── zram ───────────────────────────────────────────────────────────────────────
 # USA_ZRAM lo lee el paso del gestor de arranque para desactivar zswap.
+# SWAP_TYPE es una opción de la pantalla del particionado automático: en manual
+# solo existe lo que se diseñó en el editor, así que zram no se añade.
 USA_ZRAM=false
 
-if [ "$SWAP_TYPE" = "none" ]; then
+if [ "$PARTITION_MODE" = "manual" ]; then
+    info "  • Particionado manual: sin zram (la swap, si la hay, es la del diseño)"
+elif [ "$SWAP_TYPE" = "none" ]; then
     info "  • SWAP_TYPE=none: sin zram ni swap"
 else
     titulo "Configurando zram con zram-generator"
