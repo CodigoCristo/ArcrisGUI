@@ -220,6 +220,57 @@ static void page4_connect_signals(Page4Data *data)
 
 
 // Función para verificar coincidencia de contraseñas
+// Crea (una vez) la marca de aprobado de un campo de contraseña: mismo
+// aspecto que la del nombre de usuario, pero es solo un indicador.
+static GtkWidget *page4_create_match_check(AdwPasswordEntryRow *row)
+{
+    GtkWidget *check = gtk_button_new_from_icon_name("object-select-symbolic");
+    gtk_widget_add_css_class(check, "circular");
+    gtk_widget_add_css_class(check, "suggested-action");
+    gtk_widget_set_valign(check, GTK_ALIGN_CENTER);
+    gtk_widget_set_can_focus(check, FALSE);
+    gtk_widget_set_can_target(check, FALSE);
+    gtk_widget_set_visible(check, FALSE);
+    adw_entry_row_add_suffix(ADW_ENTRY_ROW(row), check);
+    return check;
+}
+
+static void page4_set_error_class(GtkWidget *widget, gboolean error)
+{
+    if (error)
+        gtk_widget_add_css_class(widget, "error");
+    else
+        gtk_widget_remove_css_class(widget, "error");
+}
+
+// Estado visual de los dos campos de contraseña:
+//   - coinciden (y la contraseña es válida): marca de aprobado en ambos
+//   - hay contraseña pero abajo está vacío o no coincide, o su longitud no
+//     es válida: ambos en rojo de alerta
+//   - los dos vacíos: sin marca ni color
+static void page4_update_password_styles(Page4Data *data)
+{
+    if (!data || !data->password_entry || !data->password_confirm_entry) return;
+
+    const gchar *password = gtk_editable_get_text(GTK_EDITABLE(data->password_entry));
+    const gchar *confirm = gtk_editable_get_text(GTK_EDITABLE(data->password_confirm_entry));
+
+    gboolean any_text = strlen(password) > 0 || strlen(confirm) > 0;
+    gboolean match = strlen(password) > 0 && strcmp(password, confirm) == 0;
+    gboolean ok = match && page4_is_password_length_valid(password);
+
+    if (!data->password_check)
+        data->password_check = page4_create_match_check(data->password_entry);
+    if (!data->password_match_check)
+        data->password_match_check = page4_create_match_check(data->password_confirm_entry);
+
+    gtk_widget_set_visible(data->password_check, ok);
+    gtk_widget_set_visible(data->password_match_check, ok);
+
+    page4_set_error_class(GTK_WIDGET(data->password_entry), any_text && !ok);
+    page4_set_error_class(GTK_WIDGET(data->password_confirm_entry), any_text && !ok);
+}
+
 void page4_check_password_match(Page4Data *data)
 {
     if (!data || !data->password_entry || !data->password_confirm_entry) return;
@@ -233,30 +284,18 @@ void page4_check_password_match(Page4Data *data)
                             strlen(confirm_password) > 0 &&
                             strcmp(password, confirm_password) == 0);
 
-    // Mostrar/ocultar mensaje de error y agregar clases CSS
+    // Mensaje de error solo cuando hay algo escrito abajo y no coincide
     if (data->password_error_label) {
-        if (strlen(confirm_password) > 0) {
-            if (!data->passwords_match) {
-                // Mostrar error cuando no coinciden
-                gtk_label_set_text(data->password_error_label,
-                    i18n_t("Las contraseñas no coinciden", "Passwords do not match", "Пароли не совпадают"));
-                gtk_widget_set_visible(GTK_WIDGET(data->password_error_label), TRUE);
-                gtk_widget_add_css_class(GTK_WIDGET(data->password_confirm_entry), "error");
-                gtk_widget_remove_css_class(GTK_WIDGET(data->password_confirm_entry), "success");
-            } else {
-                // Ocultar error cuando coinciden y agregar success
-                gtk_widget_set_visible(GTK_WIDGET(data->password_error_label), FALSE);
-                gtk_widget_add_css_class(GTK_WIDGET(data->password_confirm_entry), "success");
-                gtk_widget_remove_css_class(GTK_WIDGET(data->password_confirm_entry), "error");
-            }
-        } else {
-            // Campo vacío - remover todas las clases y marcar como inválido
-            data->passwords_match = FALSE;
-            gtk_widget_set_visible(GTK_WIDGET(data->password_error_label), FALSE);
-            gtk_widget_remove_css_class(GTK_WIDGET(data->password_confirm_entry), "error");
-            gtk_widget_remove_css_class(GTK_WIDGET(data->password_confirm_entry), "success");
-        }
+        gboolean mismatch = strlen(confirm_password) > 0 && !data->passwords_match;
+
+        if (mismatch)
+            gtk_label_set_text(data->password_error_label,
+                i18n_t("Las contraseñas no coinciden"));
+        gtk_widget_set_visible(GTK_WIDGET(data->password_error_label), mismatch);
     }
+
+    // Marcas de aprobado y color de alerta de los dos campos
+    page4_update_password_styles(data);
 
     // Actualizar estado del botón siguiente
     page4_update_next_button_state(data);
@@ -351,12 +390,8 @@ void on_page4_username_changed(AdwEntryRow *entry, gpointer user_data)
 
     page4_validate_username(data);
 
-    // Actualizar archivo variables.sh si el formulario es válido
-    if (page4_is_form_valid(data)) {
-        if (page4_save_user_data(data)) {
-            LOG_INFO("Variables actualizadas automáticamente por cambio en usuario");
-        }
-    }
+    // No se guarda en cada pulsación: variables.sh se escribe cuando el
+    // formulario pasa a ser válido y al salir de la página (page4_on_leave).
 }
 
 // Callback para cambios en el campo de hostname
@@ -391,13 +426,25 @@ void on_page4_hostname_changed(AdwEntryRow *entry, gpointer user_data)
     }
 
     page4_validate_hostname(data);
+}
 
-    // Actualizar archivo variables.sh si el formulario es válido
-    if (page4_is_form_valid(data)) {
-        if (page4_save_user_data(data)) {
-            LOG_INFO("Variables actualizadas automáticamente por cambio en hostname");
-        }
-    }
+// Devuelve el botón "Siguiente" de la barra de navegación. Se busca una sola
+// vez (antes se recorría el árbol de widgets tres veces por pulsación).
+static GtkWidget* page4_get_next_button(Page4Data *data)
+{
+    static GtkWidget *cached_button = NULL;
+
+    if (cached_button) return cached_button;
+    if (!data || !data->revealer) return NULL;
+
+    GtkWidget *revealer_child = gtk_revealer_get_child(data->revealer);
+    if (!revealer_child) return NULL;
+
+    cached_button = page4_find_next_button_recursive(revealer_child);
+    if (cached_button)
+        g_object_add_weak_pointer(G_OBJECT(cached_button), (gpointer *)&cached_button);
+
+    return cached_button;
 }
 
 // Función para actualizar el estado del botón siguiente
@@ -405,15 +452,7 @@ void page4_update_next_button_state(Page4Data *data)
 {
     if (!data) return;
 
-    // Buscar el botón siguiente en el revealer
-    GtkWidget *next_button = NULL;
-
-    if (data->revealer) {
-        GtkWidget *revealer_child = gtk_revealer_get_child(data->revealer);
-        if (revealer_child) {
-            next_button = page4_find_next_button_recursive(revealer_child);
-        }
-    }
+    GtkWidget *next_button = page4_get_next_button(data);
 
     if (next_button) {
         gboolean form_valid = page4_is_form_valid(data);
@@ -423,7 +462,6 @@ void page4_update_next_button_state(Page4Data *data)
         static gboolean previous_button_state = FALSE;
 
         if (form_valid) {
-            LOG_INFO("Botón siguiente activado - formulario válido");
             // Guardar variables solo cuando el botón pase de desactivado a activado
             if (!previous_button_state) {
                 if (page4_save_user_data(data)) {
@@ -432,8 +470,6 @@ void page4_update_next_button_state(Page4Data *data)
                     LOG_WARNING("Error al guardar variables de usuario");
                 }
             }
-        } else {
-            LOG_INFO("Botón siguiente desactivado - formulario inválido");
         }
 
         // Actualizar el estado anterior
@@ -596,15 +632,10 @@ void page4_on_enter(void)
     if (!g_page4_data) return;
 
     // Desactivar el botón siguiente cuando se entra en page4
-    if (g_page4_data->revealer) {
-        GtkWidget *revealer_child = gtk_revealer_get_child(g_page4_data->revealer);
-        if (revealer_child) {
-            GtkWidget *next_button = page4_find_next_button_recursive(revealer_child);
-            if (next_button) {
-                gtk_widget_set_sensitive(next_button, FALSE);
-                LOG_INFO("Botón siguiente desactivado al entrar en page4");
-            }
-        }
+    GtkWidget *next_button = page4_get_next_button(g_page4_data);
+    if (next_button) {
+        gtk_widget_set_sensitive(next_button, FALSE);
+        LOG_INFO("Botón siguiente desactivado al entrar en page4");
     }
 
     // Ejecutar validación para determinar si activar el botón
@@ -631,25 +662,47 @@ gboolean page4_delayed_validation(Page4Data *data)
     return FALSE;
 }
 
+// ¿Puede el usuario avanzar desde esta página? La usa la barra de navegación.
+gboolean page4_can_continue(void)
+{
+    return g_page4_data && page4_is_form_valid(g_page4_data);
+}
+
+// Se llama al abandonar la página: guarda los datos si el formulario es válido
+void page4_on_leave(void)
+{
+    if (!g_page4_data) return;
+
+    if (page4_is_form_valid(g_page4_data) && !page4_save_user_data(g_page4_data))
+        LOG_WARNING("No se pudieron guardar los datos de usuario al salir de page4");
+}
+
 gboolean page4_save_user_data(Page4Data *data)
 {
     if (!data) return FALSE;
 
-    const gchar *username = page4_get_username(data);
-    const gchar *password = page4_get_password(data);
-    const gchar *hostname = page4_get_hostname(data);
+    const gchar *raw_username = page4_get_username(data);
+    const gchar *raw_password = page4_get_password(data);
+    const gchar *raw_hostname = page4_get_hostname(data);
 
-    if (!username || !password) {
+    if (!raw_username || !raw_password) {
         LOG_ERROR("Datos de usuario incompletos");
         return FALSE;
     }
 
+    // variables.sh se carga con "source": escapar \ " $ ` para que bash lea
+    // exactamente lo que escribió el usuario (una contraseña como pa$$word
+    // se expandía a otra cosa, y $(...) llegaba a ejecutarse).
+    g_autofree gchar *username = vars_escape_value(raw_username);
+    g_autofree gchar *password = vars_escape_value(raw_password);
+    g_autofree gchar *hostname = vars_escape_value(
+        (raw_hostname && *raw_hostname) ? raw_hostname : "arcris");
+
     // Leer el archivo existente
     gchar *file_content = NULL;
-    gsize file_size = 0;
     GError *error = NULL;
 
-    if (!g_file_get_contents("data/bash/variables.sh", &file_content, &file_size, &error)) {
+    if (!vars_read_text(&file_content)) {
         LOG_WARNING("No se pudo leer variables.sh existente: %s", error ? error->message : "Error desconocido");
         g_clear_error(&error);
         file_content = g_strdup("#!/bin/bash\n# Variables de configuración generadas por Arcris\n# Archivo generado automáticamente - No editar manualmente\n\n");
@@ -664,12 +717,6 @@ gboolean page4_save_user_data(Page4Data *data)
     gboolean password_user_found = FALSE;
     gboolean password_root_found = FALSE;
     gboolean hostname_found = FALSE;
-
-    // Variables para preservar drivers de hardware
-    gchar *driver_video_value = NULL;
-    gchar *driver_audio_value = NULL;
-    gchar *driver_wifi_value = NULL;
-    gchar *driver_bluetooth_value = NULL;
 
     // Crear nuevo contenido
     GString *new_content = g_string_new("");
@@ -690,7 +737,7 @@ gboolean page4_save_user_data(Page4Data *data)
             if (!password_user_found)
                 g_string_append_printf(new_content, "export PASSWORD_USER=\"%s\"\n", password);
             if (!hostname_found)
-                g_string_append_printf(new_content, "export HOSTNAME=\"%s\"\n", hostname ? hostname : "arcris");
+                g_string_append_printf(new_content, "export HOSTNAME=\"%s\"\n", hostname);
             if (!password_root_found) {
                 g_string_append(new_content, "# La contraseña del usuario también será la contraseña de root\n");
                 g_string_append_printf(new_content, "export PASSWORD_ROOT=\"%s\"\n", password);
@@ -713,7 +760,7 @@ gboolean page4_save_user_data(Page4Data *data)
             password_root_found = TRUE;
             last_line_empty = FALSE;
         } else if (g_str_has_prefix(line, "export HOSTNAME=") || g_str_has_prefix(line, "HOSTNAME=")) {
-            g_string_append_printf(new_content, "export HOSTNAME=\"%s\"\n", hostname ? hostname : "arcris");
+            g_string_append_printf(new_content, "export HOSTNAME=\"%s\"\n", hostname);
             hostname_found = TRUE;
             last_line_empty = FALSE;
         } else if (strlen(line) == 0) {
@@ -738,37 +785,16 @@ gboolean page4_save_user_data(Page4Data *data)
         if (!password_user_found)
             g_string_append_printf(new_content, "export PASSWORD_USER=\"%s\"\n", password);
         if (!hostname_found)
-            g_string_append_printf(new_content, "export HOSTNAME=\"%s\"\n", hostname ? hostname : "arcris");
+            g_string_append_printf(new_content, "export HOSTNAME=\"%s\"\n", hostname);
         if (!password_root_found) {
             g_string_append(new_content, "# La contraseña del usuario también será la contraseña de root\n");
             g_string_append_printf(new_content, "export PASSWORD_ROOT=\"%s\"\n", password);
         }
     }
 
-    // Añadir variables de drivers preservadas si existen
-    if (driver_video_value || driver_audio_value || driver_wifi_value || driver_bluetooth_value) {
-        // Si tenemos variables de drivers preservadas, agregarlas
-        if (!last_line_empty) {
-            g_string_append_c(new_content, '\n');
-        }
-
-        if (driver_video_value) {
-            g_string_append_printf(new_content, "%s\n", driver_video_value);
-        }
-        if (driver_audio_value) {
-            g_string_append_printf(new_content, "%s\n", driver_audio_value);
-        }
-        if (driver_wifi_value) {
-            g_string_append_printf(new_content, "%s\n", driver_wifi_value);
-        }
-        if (driver_bluetooth_value) {
-            g_string_append_printf(new_content, "%s\n", driver_bluetooth_value);
-        }
-    }
-
     // Escribir el archivo actualizado
     vars_trim_trailing_newlines(new_content);
-    if (!g_file_set_contents("data/bash/variables.sh", new_content->str, -1, &error)) {
+    if (!vars_write_file(new_content->str, &error)) {
         LOG_ERROR("Error al escribir variables.sh: %s", error ? error->message : "Error desconocido");
         g_clear_error(&error);
         g_strfreev(lines);
@@ -779,14 +805,9 @@ gboolean page4_save_user_data(Page4Data *data)
     // Limpiar memoria
     g_strfreev(lines);
     g_string_free(new_content, TRUE);
-    g_free(driver_video_value);
-    g_free(driver_audio_value);
-    g_free(driver_wifi_value);
-    g_free(driver_bluetooth_value);
 
     LOG_INFO("Datos del usuario guardados correctamente en data/bash/variables.sh");
-    LOG_INFO("Usuario: %s", username);
-    LOG_INFO("Hostname: %s", hostname ? hostname : "arcris");
+    LOG_INFO("Usuario: %s", raw_username);
 
     return TRUE;
 }
@@ -964,19 +985,13 @@ void page4_validate_password_length(Page4Data *data)
 
     if (strlen(password) > 0) {
         data->password_length_valid = page4_is_password_length_valid(password);
-        if (!data->password_length_valid) {
-            gtk_widget_add_css_class(GTK_WIDGET(data->password_entry), "error");
-            gtk_widget_remove_css_class(GTK_WIDGET(data->password_entry), "success");
-        } else {
-            gtk_widget_add_css_class(GTK_WIDGET(data->password_entry), "success");
-            gtk_widget_remove_css_class(GTK_WIDGET(data->password_entry), "error");
-        }
     } else {
         // Campo vacío = inválido
         data->password_length_valid = FALSE;
-        gtk_widget_remove_css_class(GTK_WIDGET(data->password_entry), "error");
-        gtk_widget_remove_css_class(GTK_WIDGET(data->password_entry), "success");
     }
+
+    // Marcas de aprobado y color de alerta de los dos campos
+    page4_update_password_styles(data);
 
     // Actualizar estado del botón siguiente
     page4_update_next_button_state(data);
@@ -988,34 +1003,30 @@ void page4_update_language(void)
 
     if (g_page4_data->status_page) {
         adw_status_page_set_title(g_page4_data->status_page,
-            i18n_t("Crear usuario", "Create User", "Создать пользователя"));
+            i18n_t("Crear usuario"));
         adw_status_page_set_description(g_page4_data->status_page,
-            i18n_t("Configure su nueva cuenta de usuario",
-                   "Configure your new user account",
-                   "Настройте новую учётную запись пользователя"));
+            i18n_t("Configure su nueva cuenta de usuario"));
     }
     if (g_page4_data->username_entry)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page4_data->username_entry),
-            i18n_t("Elija un nombre de usuario", "Choose a username", "Введите имя пользователя"));
+            i18n_t("Elija un nombre de usuario"));
     if (g_page4_data->password_entry)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page4_data->password_entry),
-            i18n_t("Elija una contraseña", "Choose a password", "Введите пароль"));
+            i18n_t("Elija una contraseña"));
     if (g_page4_data->password_confirm_entry)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page4_data->password_confirm_entry),
-            i18n_t("Confirme su contraseña", "Confirm your password", "Подтвердите пароль"));
+            i18n_t("Confirme su contraseña"));
     if (g_page4_data->password_error_label &&
         gtk_widget_get_visible(GTK_WIDGET(g_page4_data->password_error_label)))
         gtk_label_set_text(g_page4_data->password_error_label,
-            i18n_t("Las contraseñas no coinciden", "Passwords do not match", "Пароли не совпадают"));
+            i18n_t("Las contraseñas no coinciden"));
     if (g_page4_data->hostname_entry)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page4_data->hostname_entry),
-            i18n_t("El nombre del equipo", "Computer name", "Имя компьютера"));
+            i18n_t("El nombre del equipo"));
     if (g_page4_data->hostname_title_label)
         gtk_label_set_text(g_page4_data->hostname_title_label,
-            i18n_t("Hostname", "Hostname", "Имя хоста"));
+            i18n_t("Hostname"));
     if (g_page4_data->hostname_desc_label)
         gtk_label_set_text(g_page4_data->hostname_desc_label,
-            i18n_t("El nombre que utiliza al comunicarse con otros equipos.",
-                   "The name used to communicate with other computers.",
-                   "Имя компьютера в сети."));
+            i18n_t("El nombre que utiliza al comunicarse con otros equipos."));
 }

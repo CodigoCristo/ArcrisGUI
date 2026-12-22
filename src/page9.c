@@ -9,6 +9,14 @@
 #include <time.h>
 #include <gio/gio.h>
 
+// g_application_quit devuelve void: no puede usarse directamente como
+// GSourceFunc (valor de retorno indefinido).
+static gboolean page9_quit_application_cb(gpointer user_data)
+{
+    g_application_quit(G_APPLICATION(user_data));
+    return G_SOURCE_REMOVE;
+}
+
 // Variable global para datos de la página 9
 static Page9Data *g_page9_data = NULL;
 
@@ -288,18 +296,14 @@ void on_restart_button_clicked(GtkButton *button, gpointer user_data)
     
     // Mostrar diálogo de confirmación usando AdwAlertDialog
     AdwAlertDialog *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-        i18n_t("¿Está seguro que desea reiniciar el sistema ahora?",
-               "Are you sure you want to restart the system now?",
-               "Вы уверены, что хотите перезагрузить систему?"),
-        i18n_t("El sistema se reiniciará inmediatamente. Asegúrese de haber guardado todo su trabajo.",
-               "The system will restart immediately. Make sure you have saved all your work.",
-               "Система перезагрузится немедленно. Убедитесь, что вы сохранили всю работу.")
+        i18n_t("¿Está seguro que desea reiniciar el sistema ahora?"),
+        i18n_t("El sistema se reiniciará inmediatamente. Asegúrese de haber guardado todo su trabajo.")
     ));
 
     adw_alert_dialog_add_response(dialog, "cancel",
-        i18n_t("Cancelar", "Cancel", "Отмена"));
+        i18n_t("Cancelar"));
     adw_alert_dialog_add_response(dialog, "restart",
-        i18n_t("Reiniciar", "Restart", "Перезагрузить"));
+        i18n_t("Reiniciar"));
     adw_alert_dialog_set_response_appearance(dialog, "restart", ADW_RESPONSE_DESTRUCTIVE);
     
     // Obtener la ventana principal para mostrar el diálogo
@@ -325,18 +329,14 @@ void on_exit_button_clicked(GtkButton *button, gpointer user_data)
     
     // Mostrar diálogo de confirmación usando AdwAlertDialog
     AdwAlertDialog *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-        i18n_t("¿Está seguro que desea salir del instalador?",
-               "Are you sure you want to exit the installer?",
-               "Вы уверены, что хотите выйти из установщика?"),
-        i18n_t("Podrá reiniciar el sistema manualmente más tarde para usar Arch Linux.",
-               "You can restart the system manually later to use Arch Linux.",
-               "Вы сможете перезагрузить систему вручную позже, чтобы использовать Arch Linux.")
+        i18n_t("¿Está seguro que desea salir del instalador?"),
+        i18n_t("Podrá reiniciar el sistema manualmente más tarde para usar Arch Linux.")
     ));
 
     adw_alert_dialog_add_response(dialog, "cancel",
-        i18n_t("Cancelar", "Cancel", "Отмена"));
+        i18n_t("Cancelar"));
     adw_alert_dialog_add_response(dialog, "exit",
-        i18n_t("Salir", "Exit", "Выйти"));
+        i18n_t("Salir"));
     adw_alert_dialog_set_response_appearance(dialog, "exit", ADW_RESPONSE_SUGGESTED);
     
     // Obtener la ventana principal para mostrar el diálogo
@@ -362,18 +362,14 @@ void on_shutdown_button_clicked(GtkButton *button, gpointer user_data)
     
     // Mostrar diálogo de confirmación usando AdwAlertDialog
     AdwAlertDialog *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-        i18n_t("¿Está seguro que desea apagar el sistema ahora?",
-               "Are you sure you want to shut down the system now?",
-               "Вы уверены, что хотите выключить систему?"),
-        i18n_t("El sistema se apagará completamente. Asegúrese de haber guardado todo su trabajo.",
-               "The system will shut down completely. Make sure you have saved all your work.",
-               "Система выключится полностью. Убедитесь, что вы сохранили всю работу.")
+        i18n_t("¿Está seguro que desea apagar el sistema ahora?"),
+        i18n_t("El sistema se apagará completamente. Asegúrese de haber guardado todo su trabajo.")
     ));
 
     adw_alert_dialog_add_response(dialog, "cancel",
-        i18n_t("Cancelar", "Cancel", "Отмена"));
+        i18n_t("Cancelar"));
     adw_alert_dialog_add_response(dialog, "shutdown",
-        i18n_t("Apagar", "Shutdown", "Выключить"));
+        i18n_t("Apagar"));
     adw_alert_dialog_set_response_appearance(dialog, "shutdown", ADW_RESPONSE_DESTRUCTIVE);
     
     // Obtener la ventana principal para mostrar el diálogo
@@ -425,11 +421,9 @@ void page9_execute_shutdown(void)
     
     // Sincronizar discos antes del apagado
     LOG_INFO("Sincronizando discos...");
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-result"
-    system("sync");
-#pragma GCC diagnostic pop
-    sleep(1);
+    // sync() no retorna hasta haber volcado los datos: no hace falta lanzar
+    // una shell ni esperar un segundo extra.
+    sync();
     
     // Intentar varios métodos de apagado
     LOG_INFO("Intentando apagado con systemctl...");
@@ -448,16 +442,16 @@ void page9_execute_shutdown(void)
                 
                 // Mostrar diálogo de error usando AdwAlertDialog
                 AdwAlertDialog *error_dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-                    "Error al apagar el sistema",
-                    "No se pudo ejecutar el comando de apagado automático.\n\n"
-                    "Por favor:\n"
-                    "1. Cierre todas las aplicaciones\n"
-                    "2. Abra una terminal como root\n"
-                    "3. Ejecute: systemctl poweroff\n\n"
-                    "O use el botón de apagado físico del equipo."
+                    i18n_t("Error al apagar el sistema"),
+                    i18n_t("No se pudo ejecutar el comando de apagado automático.\n\n"
+                           "Por favor:\n"
+                           "1. Cierre todas las aplicaciones\n"
+                           "2. Abra una terminal como root\n"
+                           "3. Ejecute: systemctl poweroff\n\n"
+                           "O use el botón de apagado físico del equipo.")
                 ));
                 
-                adw_alert_dialog_add_response(error_dialog, "ok", "Entendido");
+                adw_alert_dialog_add_response(error_dialog, "ok", i18n_t("Entendido"));
                 adw_alert_dialog_set_response_appearance(error_dialog, "ok", ADW_RESPONSE_SUGGESTED);
                 
                 // Obtener la ventana principal para mostrar el diálogo
@@ -482,11 +476,9 @@ void page9_execute_restart(void)
     
     // Sincronizar discos antes del reinicio
     LOG_INFO("Sincronizando discos...");
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-result"
-    system("sync");
-#pragma GCC diagnostic pop
-    sleep(1);
+    // sync() no retorna hasta haber volcado los datos: no hace falta lanzar
+    // una shell ni esperar un segundo extra.
+    sync();
     
     // Intentar varios métodos de reinicio
     LOG_INFO("Intentando reinicio con systemctl...");
@@ -505,16 +497,16 @@ void page9_execute_restart(void)
                 
                 // Mostrar diálogo de error usando AdwAlertDialog
                 AdwAlertDialog *error_dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-                    "Error al reiniciar el sistema",
-                    "No se pudo ejecutar el comando de reinicio automático.\n\n"
-                    "Por favor:\n"
-                    "1. Cierre todas las aplicaciones\n"
-                    "2. Abra una terminal como root\n"
-                    "3. Ejecute: systemctl reboot\n\n"
-                    "O use el botón de reinicio físico del equipo."
+                    i18n_t("Error al reiniciar el sistema"),
+                    i18n_t("No se pudo ejecutar el comando de reinicio automático.\n\n"
+                           "Por favor:\n"
+                           "1. Cierre todas las aplicaciones\n"
+                           "2. Abra una terminal como root\n"
+                           "3. Ejecute: systemctl reboot\n\n"
+                           "O use el botón de reinicio físico del equipo.")
                 ));
                 
-                adw_alert_dialog_add_response(error_dialog, "ok", "Entendido");
+                adw_alert_dialog_add_response(error_dialog, "ok", i18n_t("Entendido"));
                 adw_alert_dialog_set_response_appearance(error_dialog, "ok", ADW_RESPONSE_SUGGESTED);
                 
                 // Obtener la ventana principal para mostrar el diálogo
@@ -562,7 +554,7 @@ void page9_execute_exit(void)
         // Intentar cerrar la aplicación de forma elegante
         if (G_IS_APPLICATION(app)) {
             // Usar g_timeout_add para permitir que el diálogo se cierre primero
-            g_timeout_add(100, (GSourceFunc)g_application_quit, app);
+            g_timeout_add(100, page9_quit_application_cb, app);
         } else {
             LOG_WARNING("No se pudo obtener la aplicación, forzando salida...");
             exit(0);
@@ -672,14 +664,20 @@ gboolean page9_check_critical_processes(void)
         NULL
     };
     
-    for (int i = 0; critical_processes[i] != NULL; i++) {
-        char command[256];
-        snprintf(command, sizeof(command), "pgrep %s > /dev/null 2>&1", critical_processes[i]);
-        
-        if (system(command) == 0) {
-            LOG_WARNING("Proceso crítico encontrado: %s", critical_processes[i]);
-            return TRUE; // Hay procesos críticos
-        }
+    // Una sola llamada a pgrep con todos los nombres (antes una por proceso)
+    gchar *pattern = g_strjoinv("|", (gchar **)critical_processes);
+    const gchar *argv[] = { "pgrep", pattern, NULL };
+    gint wait_status = -1;
+    gboolean spawned = g_spawn_sync(NULL, (gchar **)argv, NULL,
+                                    G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
+                                    G_SPAWN_STDERR_TO_DEV_NULL,
+                                    NULL, NULL, NULL, NULL, &wait_status, NULL);
+    g_free(pattern);
+
+    // pgrep devuelve 0 cuando encuentra al menos un proceso
+    if (spawned && g_spawn_check_wait_status(wait_status, NULL)) {
+        LOG_WARNING("Hay procesos críticos en ejecución");
+        return TRUE;
     }
     
     LOG_INFO("No se encontraron procesos críticos");
@@ -853,41 +851,29 @@ void page9_update_language(void)
 
     if (g_page9_data->completion_message)
         gtk_label_set_text(g_page9_data->completion_message,
-            i18n_t("¡Bienvenido a Arch Linux!",
-                   "Welcome to Arch Linux!",
-                   "Добро пожаловать в Arch Linux!"));
+            i18n_t("¡Bienvenido a Arch Linux!"));
     if (g_page9_data->secondary_message)
         gtk_label_set_text(g_page9_data->secondary_message,
-            i18n_t("El sistema se ha instalado correctamente y está listo para usar",
-                   "The system has been successfully installed and is ready to use",
-                   "Система успешно установлена и готова к использованию"));
+            i18n_t("El sistema se ha instalado correctamente y está listo para usar"));
     if (g_page9_data->shutdown_button) {
         gtk_button_set_label(g_page9_data->shutdown_button,
-            i18n_t("Apagar", "Shutdown", "Выключить"));
+            i18n_t("Apagar"));
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page9_data->shutdown_button),
-            i18n_t("Apagar el sistema ahora",
-                   "Shut down the system now",
-                   "Выключить систему сейчас"));
+            i18n_t("Apagar el sistema ahora"));
     }
     if (g_page9_data->restart_button) {
         gtk_button_set_label(g_page9_data->restart_button,
-            i18n_t("Reiniciar", "Restart", "Перезагрузить"));
+            i18n_t("Reiniciar"));
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page9_data->restart_button),
-            i18n_t("Reiniciar el sistema ahora",
-                   "Restart the system now",
-                   "Перезагрузить систему сейчас"));
+            i18n_t("Reiniciar el sistema ahora"));
     }
     if (g_page9_data->exit_button) {
         gtk_button_set_label(g_page9_data->exit_button,
-            i18n_t("Salir", "Exit", "Выйти"));
+            i18n_t("Salir"));
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page9_data->exit_button),
-            i18n_t("Salir del instalador",
-                   "Exit the installer",
-                   "Выйти из установщика"));
+            i18n_t("Salir del instalador"));
     }
     if (g_page9_data->info_label)
         gtk_label_set_text(g_page9_data->info_label,
-            i18n_t("Apagar: Cierra el sistema completamente • Reiniciar: Reinicia el sistema • Salir: Cierra el instalador",
-                   "Shutdown: Closes the system completely • Restart: Restarts the system • Exit: Closes the installer",
-                   "Выключить: полностью выключить систему • Перезагрузить: перезагрузить систему • Выйти: закрыть установщик"));
+            i18n_t("Apagar: Cierra el sistema completamente • Reiniciar: Reinicia el sistema • Salir: Cierra el instalador"));
 }

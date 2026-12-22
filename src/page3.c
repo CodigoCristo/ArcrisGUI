@@ -3,11 +3,10 @@
 #include "i18n.h"
 
 #include "disk_manager.h"
-#include "partition_manager.h"
+#include "partition_manual.h"
 #include "config.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <udisks/udisks.h>
 
 // Variable global para datos de la página 3
 static Page3Data *g_page3_data = NULL;
@@ -49,15 +48,6 @@ void page3_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     g_page3_data->configure_partitions_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "configure_partitions_button"));
     g_page3_data->configure_disk_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "configure_disk_button"));
 
-    // Obtener widgets de la página de particiones manuales
-    g_page3_data->disk_label_page4 = GTK_LABEL(gtk_builder_get_object(page_builder, "disk_label_page4"));
-    g_page3_data->disk_size_label_page4 = GTK_LABEL(gtk_builder_get_object(page_builder, "disk_size_label_page4"));
-    g_page3_data->gparted_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "gparted_button"));
-    g_page3_data->gparted_label = GTK_LABEL(gtk_builder_get_object(page_builder, "gparted_button_label"));
-    g_page3_data->refresh_partitions_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "refresh_partitions_button"));
-    g_page3_data->return_disks = GTK_BUTTON(gtk_builder_get_object(page_builder, "return_disks"));
-    g_page3_data->partitions_group = ADW_PREFERENCES_GROUP(gtk_builder_get_object(page_builder, "partitions_group"));
-
     // Obtener widgets de traducción (página principal de selección)
     g_page3_data->status_page = ADW_STATUS_PAGE(gtk_builder_get_object(page_builder, "page3_status"));
     g_page3_data->group_disco_lista = ADW_PREFERENCES_GROUP(gtk_builder_get_object(page_builder, "group_disco_lista"));
@@ -65,17 +55,11 @@ void page3_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     g_page3_data->auto_partition_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "auto_partition_row"));
     g_page3_data->manual_partition_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "manual_partition_row"));
 
-    // Obtener widgets de traducción (página manual de particiones)
-    g_page3_data->manual_status_page = ADW_STATUS_PAGE(gtk_builder_get_object(page_builder, "page3_manual_status"));
-
     // Verificar que todos los widgets se obtuvieron correctamente
     if (!g_page3_data->navigation_view || !g_page3_data->disk_combo || !g_page3_data->auto_partition_radio ||
         !g_page3_data->manual_partition_radio ||
         !g_page3_data->refresh_button || !g_page3_data->configure_partitions_button ||
-        !g_page3_data->configure_disk_button ||
-        !g_page3_data->disk_label_page4 || !g_page3_data->disk_size_label_page4 ||
-        !g_page3_data->gparted_button || !g_page3_data->return_disks ||
-        !g_page3_data->partitions_group) {
+        !g_page3_data->configure_disk_button) {
         LOG_ERROR("No se pudieron obtener todos los widgets necesarios de la página 3");
         g_object_unref(page_builder);
         return;
@@ -83,20 +67,6 @@ void page3_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
 
     // Configurar administrador de discos
     page3_setup_disk_manager(g_page3_data, page_builder);
-
-    // Inicializar cliente UDisks2 para obtener información de particiones
-    GError *error = NULL;
-    g_page3_data->udisks_client = udisks_client_new_sync(NULL, &error);
-    if (!g_page3_data->udisks_client) {
-        LOG_WARNING("No se pudo inicializar cliente UDisks2: %s", error ? error->message : "Error desconocido");
-        if (error) g_error_free(error);
-    } else {
-        LOG_INFO("Cliente UDisks2 inicializado para page3");
-    }
-
-    // Inicializar listas de particiones
-    g_page3_data->partitions = NULL;
-    g_page3_data->partition_rows = NULL;
 
     // Realizar configuraciones iniciales específicas de la página 3
     page3_setup_widgets(g_page3_data);
@@ -111,12 +81,6 @@ void page3_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
                      G_CALLBACK(on_page3_partition_mode_changed), g_page3_data);
     g_signal_connect(g_page3_data->configure_disk_button, "clicked",
                      G_CALLBACK(on_page3_configure_disk_clicked), g_page3_data);
-    g_signal_connect(g_page3_data->gparted_button, "clicked",
-                     G_CALLBACK(on_page3_gparted_button_clicked), g_page3_data);
-    g_signal_connect(g_page3_data->refresh_partitions_button, "clicked",
-                     G_CALLBACK(on_page3_refresh_partitions_clicked), g_page3_data);
-    g_signal_connect(g_page3_data->return_disks, "clicked",
-                     G_CALLBACK(on_page3_return_disks_clicked), g_page3_data);
 
     // Crear botones de navegación
     page3_create_navigation_buttons(g_page3_data);
@@ -134,10 +98,6 @@ void page3_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     g_page3_data->window_disk = window_disk_new();
     window_disk_init(g_page3_data->window_disk);
 
-
-    // Inicializar el manejador de particiones
-    page3_init_partition_manager(g_page3_data);
-
     // Establecer modo por defecto automáticamente
     page3_save_partition_mode("auto");
 
@@ -151,31 +111,13 @@ void page3_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
 void page3_cleanup(Page3Data *data)
 {
     if (g_page3_data) {
-        // Limpiar lista de particiones
-        page3_clear_partitions(g_page3_data);
-
-        // Limpiar lista de filas de particiones
-        if (g_page3_data->partition_rows) {
-            g_list_free(g_page3_data->partition_rows);
-            g_page3_data->partition_rows = NULL;
-        }
-
-        // Limpiar cliente UDisks2
-        if (g_page3_data->udisks_client) {
-            g_object_unref(g_page3_data->udisks_client);
-            g_page3_data->udisks_client = NULL;
-        }
+        // Cerrar el editor de particionado manual
+        partition_manual_reset();
 
         // Liberar el administrador de discos
         if (g_disk_manager) {
             disk_manager_free(g_disk_manager);
             g_disk_manager = NULL;
-        }
-
-        // Liberar el manejador de particiones
-        if (g_page3_data->partition_manager) {
-            partition_manager_free(g_page3_data->partition_manager);
-            g_page3_data->partition_manager = NULL;
         }
 
         g_free(g_page3_data);
@@ -265,11 +207,11 @@ static gboolean page3_validate_selection(Page3Data *data)
 
         // Mostrar mensaje de error al usuario
         AdwDialog *dialog = adw_alert_dialog_new(
-            "Disco no seleccionado",
-            "Por favor selecciona un disco para continuar"
+            i18n_t("Disco no seleccionado"),
+            i18n_t("Por favor selecciona un disco para continuar")
         );
 
-        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", "Aceptar");
+        adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", i18n_t("Aceptar"));
         adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "ok");
         adw_dialog_present(dialog, NULL);
 
@@ -281,6 +223,25 @@ static gboolean page3_validate_selection(Page3Data *data)
         LOG_INFO("Modo de particionado seleccionado: Auto Partition");
     } else if (data->manual_partition_radio && gtk_check_button_get_active(data->manual_partition_radio)) {
         LOG_INFO("Modo de particionado seleccionado: Manual Partition");
+    }
+
+    return TRUE;
+}
+
+// ¿Puede el usuario avanzar desde esta página? Consulta sin efectos (no
+// muestra diálogos): la usa la barra de navegación para decidir si el botón
+// "Siguiente" debe estar activo.
+gboolean page3_can_continue(void)
+{
+    if (!g_page3_data || !g_disk_manager) return FALSE;
+
+    // Sin disco seleccionado no hay nada que instalar
+    if (!disk_manager_get_selected_disk(g_disk_manager)) return FALSE;
+
+    // Particionado manual: hace falta una partición raíz en el diseño
+    if (g_page3_data->manual_partition_radio &&
+        gtk_check_button_get_active(g_page3_data->manual_partition_radio)) {
+        return partition_manual_is_configured();
     }
 
     return TRUE;
@@ -486,13 +447,17 @@ static gboolean page3_auto_select_timeout_callback(gpointer user_data)
     }
     
     // Seleccionar la opción 0 (índice 0, que es la primera opción)
+    // set_selected solo emite notify::selected si el índice cambia. Si ya
+    // estaba en 0 hay que invocar el callback a mano; si no, hacerlo otra vez
+    // duplicaría todo el refresco (escritura de variables.sh + particiones).
+    gboolean already_selected =
+        adw_combo_row_get_selected(g_page3_data->disk_combo) == 0;
     adw_combo_row_set_selected(g_page3_data->disk_combo, 0);
-    
-    // Obtener el path real del disco (sin formato) del disk_manager
+
     const gchar *selected_disk_path = NULL;
     if (g_disk_manager) {
-        // Simular el callback de selección para obtener el path correcto
-        on_disk_manager_selection_changed(G_OBJECT(g_page3_data->disk_combo), NULL, g_disk_manager);
+        if (already_selected && !disk_manager_get_selected_disk(g_disk_manager))
+            on_disk_manager_selection_changed(G_OBJECT(g_page3_data->disk_combo), NULL, g_disk_manager);
         selected_disk_path = disk_manager_get_selected_disk(g_disk_manager);
     }
     
@@ -572,12 +537,6 @@ void on_page3_disk_selection_changed(AdwComboRow *combo, GParamSpec *param, gpoi
     if (selected_disk) {
         LOG_INFO("Disco seleccionado en página 3: %s", selected_disk);
 
-        // Limpiar configuraciones del disco anterior
-        page3_clear_previous_disk_configs(data, selected_disk);
-
-        // Refrescar vista con particiones del nuevo disco
-        page3_update_manual_partitions_info(data);
-        page3_update_all_partition_subtitles(data);
     }
 }
 
@@ -664,634 +623,88 @@ void on_page3_back_button_clicked(GtkButton *button, gpointer user_data)
     }
 }
 
-// Callback para el botón de configurar particiones
+#define PAGE3_MANUAL_PAGE_TAG "manual_partitions"
+
+// El diseño del editor de particiones cambió: "Siguiente" solo se activa
+// si hay una partición raíz
+static void on_manual_partitioning_changed(gpointer user_data)
+{
+    Page3Data *data = (Page3Data *)user_data;
+    if (!data) return;
+
+    if (data->manual_partition_radio && gtk_check_button_get_active(data->manual_partition_radio))
+        page3_update_next_button_sensitivity(data, TRUE);
+}
+
+// Botón de volver del editor: regresar a la selección de disco
+static void on_manual_partitioning_back(gpointer user_data)
+{
+    Page3Data *data = (Page3Data *)user_data;
+    if (!data || !data->navigation_view) return;
+
+    adw_navigation_view_pop(data->navigation_view);
+}
+
+// Se salió del editor (botón, gesto o tecla Escape): revisar "Siguiente"
+static void on_page3_navigation_popped(AdwNavigationView *view, AdwNavigationPage *page, gpointer user_data)
+{
+    (void)view; (void)page;
+    on_manual_partitioning_changed(user_data);
+}
+
+// Callback para el botón de configurar particiones: muestra el editor como
+// una página del AdwNavigationView
 void on_page3_configure_partitions_clicked(GtkButton *button, gpointer user_data)
 {
+    (void)button;
     Page3Data *data = (Page3Data *)user_data;
     if (!data || !data->navigation_view) return;
-
-    LOG_INFO("Navegando a configuración de particiones manuales");
-    page3_navigate_to_manual_partitions(data);
-}
-
-// Callback para el botón de Gparted
-void on_page3_gparted_button_clicked(GtkButton *button, gpointer user_data)
-{
-    Page3Data *data = (Page3Data *)user_data;
-    if (!data) return;
 
     const char *selected_disk = page3_get_selected_disk();
     if (!selected_disk) {
-        LOG_WARNING("No hay disco seleccionado para abrir Gparted");
+        LOG_WARNING("No hay disco seleccionado para el particionado manual");
         return;
     }
 
-    LOG_INFO("Abriendo Gparted para disco: %s", selected_disk);
+    GtkWidget *editor = partition_manual_get_editor(selected_disk,
+                                                    on_manual_partitioning_changed,
+                                                    on_manual_partitioning_back,
+                                                    data);
+    if (!editor) return;
 
-    // Construir comando para abrir Gparted
-    gchar *command = g_strdup_printf("sudo pkexec gparted %s", selected_disk);
-
-    GError *error = NULL;
-    gboolean success = g_spawn_command_line_async(command, &error);
-
-    if (!success) {
-        LOG_ERROR("Error al abrir Gparted: %s", error ? error->message : "Error desconocido");
-        if (error) g_error_free(error);
+    if (!data->manual_page) {
+        // La página se crea una vez y se queda registrada en la vista
+        data->manual_page = adw_navigation_page_new_with_tag(
+            editor, i18n_t("Particionado Manual"), PAGE3_MANUAL_PAGE_TAG);
+        adw_navigation_view_add(data->navigation_view, data->manual_page);
+        g_signal_connect(data->navigation_view, "popped",
+                         G_CALLBACK(on_page3_navigation_popped), data);
+    } else if (adw_navigation_page_get_child(data->manual_page) != editor) {
+        // Editor nuevo (cambió el disco): sustituye al anterior, que se libera
+        adw_navigation_page_set_child(data->manual_page, editor);
     }
 
-    g_free(command);
+    adw_navigation_view_push_by_tag(data->navigation_view, PAGE3_MANUAL_PAGE_TAG);
+    on_manual_partitioning_changed(data);
 }
 
-// Callback para actualizar particiones
-void on_page3_refresh_partitions_clicked(GtkButton *button, gpointer user_data)
-{
-    Page3Data *data = (Page3Data *)user_data;
-    if (!data) return;
 
-    LOG_INFO("Actualizando información de particiones");
-    page3_update_manual_partitions_info(data);
-}
 
-// Función para navegar a la página de particiones manuales
-void page3_navigate_to_manual_partitions(Page3Data *data)
-{
-    if (!data || !data->navigation_view) return;
 
-    // Actualizar información antes de navegar
-    page3_update_manual_partitions_info(data);
 
-    // Navegar a la página de particiones manuales
-    AdwNavigationPage *manual_page = adw_navigation_view_find_page(data->navigation_view, "manual_partitions");
-    if (manual_page) {
-        adw_navigation_view_push(data->navigation_view, manual_page);
-        LOG_INFO("Navegación a particiones manuales exitosa");
-    } else {
-        LOG_ERROR("No se pudo encontrar la página de particiones manuales");
-    }
-}
 
-// Función para navegar de regreso a la selección de disco
-void page3_navigate_back_to_disk_selection(Page3Data *data)
-{
-    if (!data || !data->navigation_view) return;
 
-    // Regresar a la página principal
-    adw_navigation_view_pop(data->navigation_view);
-    LOG_INFO("Navegación de regreso a selección de disco");
 
-    // Verificar el estado del botón siguiente al regresar
-    if (data->manual_partition_radio && gtk_check_button_get_active(data->manual_partition_radio)) {
-        LOG_INFO("Verificando estado del botón siguiente al regresar de configuración manual");
-        page3_update_next_button_sensitivity(data, TRUE);
-    }
-}
 
-// Función para actualizar información de particiones manuales
-void page3_update_manual_partitions_info(Page3Data *data)
-{
-    if (!data) {
-        LOG_WARNING("page3_update_manual_partitions_info: data es NULL");
-        return;
-    }
 
-    if (!data->udisks_client) {
-        LOG_WARNING("page3_update_manual_partitions_info: udisks_client no inicializado");
-        return;
-    }
 
-    LOG_INFO("=== INICIANDO page3_update_manual_partitions_info ===");
 
-    const char *selected_disk = page3_get_selected_disk();
-    if (!selected_disk) {
-        LOG_WARNING("No hay disco seleccionado para mostrar información");
-        return;
-    }
 
-    if (strlen(selected_disk) == 0) {
-        LOG_WARNING("Disco seleccionado está vacío");
-        return;
-    }
 
-    LOG_INFO("Disco seleccionado: %s", selected_disk);
 
-    // Verificar que los widgets existan
-    if (!data->disk_label_page4) {
-        LOG_ERROR("disk_label_page4 es NULL");
-        return;
-    }
-    if (!data->disk_size_label_page4) {
-        LOG_ERROR("disk_size_label_page4 es NULL");
-        return;
-    }
 
-    // Actualizar etiquetas de disco
-    gchar *disk_text = g_strdup_printf("%s %s",
-        i18n_t("Disco", "Disk", "Диск"), selected_disk);
-    gtk_label_set_text(data->disk_label_page4, disk_text);
-    LOG_INFO("Label de disco actualizado: %s", disk_text);
-    g_free(disk_text);
 
-    // Obtener información completa del disco
-    LOG_INFO("Obteniendo tamaño del disco...");
-    gchar *disk_size = page3_get_disk_size(selected_disk);
-    LOG_INFO("Tamaño obtenido: %s", disk_size ? disk_size : "NULL");
 
-    LOG_INFO("Obteniendo tipo de tabla de particiones...");
-    gchar *partition_table = page3_get_partition_table_type(selected_disk);
-    LOG_INFO("Tabla de particiones obtenida: %s", partition_table ? partition_table : "NULL");
-
-    LOG_INFO("Obteniendo tipo de firmware...");
-    gchar *firmware_type = page3_get_firmware_type();
-    LOG_INFO("Firmware obtenido: %s", firmware_type ? firmware_type : "NULL");
-
-    if (disk_size && partition_table && firmware_type) {
-        gchar *complete_info = g_strdup_printf("%s - %s - %s", disk_size, partition_table, firmware_type);
-        LOG_INFO("Información completa generada: %s", complete_info);
-        gtk_label_set_text(data->disk_size_label_page4, complete_info);
-        LOG_INFO("Label disk_size_label_page4 actualizado exitosamente");
-        g_free(complete_info);
-    } else {
-        LOG_WARNING("Información incompleta, usando texto por defecto");
-        gtk_label_set_text(data->disk_size_label_page4, "Información desconocida");
-    }
-
-    g_free(disk_size);
-    g_free(partition_table);
-    g_free(firmware_type);
-
-    LOG_INFO("=== FINALIZANDO page3_update_manual_partitions_info ===");
-
-    // Limpiar particiones anteriores
-    page3_clear_partitions(data);
-
-    // Poblar con nuevas particiones
-    page3_populate_partitions(data, selected_disk);
-
-    LOG_INFO("Información de particiones actualizada para disco: %s", selected_disk);
-}
-
-// Callback para el botón de regresar a selección de discos
-void on_page3_return_disks_clicked(GtkButton *button, gpointer user_data)
-{
-    Page3Data *data = (Page3Data *)user_data;
-    if (!data || !data->navigation_view) return;
-
-    LOG_INFO("Regresando a selección de discos");
-    page3_navigate_back_to_disk_selection(data);
-}
-
-// Función para obtener el tamaño del disco
-gchar* page3_get_disk_size(const gchar *disk_path)
-{
-    if (!disk_path) return NULL;
-
-    // Usar udisks2 para obtener información del disco
-    gchar *command = g_strdup_printf("lsblk -b -d -n -o SIZE %s", disk_path);
-
-    gchar *output = NULL;
-    GError *error = NULL;
-
-    if (g_spawn_command_line_sync(command, &output, NULL, NULL, &error)) {
-        if (output) {
-            g_strstrip(output);
-            guint64 size_bytes = g_ascii_strtoull(output, NULL, 10);
-            g_free(output);
-            g_free(command);
-
-            if (size_bytes > 0) {
-                return page3_format_disk_size(size_bytes);
-            }
-        }
-    }
-
-    if (error) {
-        LOG_ERROR("Error obteniendo tamaño del disco: %s", error->message);
-        g_error_free(error);
-    }
-
-    g_free(command);
-    g_free(output);
-    return NULL;
-}
-
-// Función para formatear el tamaño del disco
-gchar* page3_format_disk_size(guint64 size_bytes)
-{
-    // Usar estándar binario: size / 1073741824.0 para GiB
-    if (size_bytes >= 1099511627776ULL) {
-        return g_strdup_printf("%.2f TiB", size_bytes / 1099511627776.0);
-    } else if (size_bytes >= 1073741824ULL) {
-        return g_strdup_printf("%.2f GiB", size_bytes / 1073741824.0);
-    } else if (size_bytes >= 1048576ULL) {
-        return g_strdup_printf("%.2f MiB", size_bytes / 1048576.0);
-    } else if (size_bytes >= 1024ULL) {
-        return g_strdup_printf("%.2f KiB", size_bytes / 1024.0);
-    } else {
-        return g_strdup_printf("%lu bytes", size_bytes);
-    }
-}
-
-// Función de comparación para ordenar particiones por número
-static gint page3_partition_compare_func(gconstpointer a, gconstpointer b)
-{
-    const Page3PartitionInfo *info_a = (const Page3PartitionInfo*)a;
-    const Page3PartitionInfo *info_b = (const Page3PartitionInfo*)b;
-
-    if (!info_a || !info_b || !info_a->device_path || !info_b->device_path) {
-        return 0;
-    }
-
-    // Extraer el nombre base del dispositivo (ej: sda1 -> sda1, nvme0n1p1 -> nvme0n1p1)
-    gchar *basename_a = g_path_get_basename(info_a->device_path);
-    gchar *basename_b = g_path_get_basename(info_b->device_path);
-
-    gchar *num_start_a = NULL;
-    gchar *num_start_b = NULL;
-
-    // Para dispositivos nvme (formato: nvme0n1p1, nvme0n1p2, etc.)
-    if (g_str_has_prefix(basename_a, "nvme") && strstr(basename_a, "p")) {
-        num_start_a = strrchr(basename_a, 'p');
-        if (num_start_a) num_start_a++; // Saltar la 'p'
-    } else {
-        // Para dispositivos tradicionales (formato: sda1, sdb2, etc.)
-        // Encontrar donde comienzan los números
-        num_start_a = basename_a;
-        while (*num_start_a && !g_ascii_isdigit(*num_start_a)) {
-            num_start_a++;
-        }
-    }
-
-    // Mismo proceso para el segundo dispositivo
-    if (g_str_has_prefix(basename_b, "nvme") && strstr(basename_b, "p")) {
-        num_start_b = strrchr(basename_b, 'p');
-        if (num_start_b) num_start_b++; // Saltar la 'p'
-    } else {
-        // Para dispositivos tradicionales
-        num_start_b = basename_b;
-        while (*num_start_b && !g_ascii_isdigit(*num_start_b)) {
-            num_start_b++;
-        }
-    }
-
-    // Si ambos tienen números, compararlos numéricamente
-    gint result = 0;
-    if (num_start_a && num_start_b && g_ascii_isdigit(*num_start_a) && g_ascii_isdigit(*num_start_b)) {
-        gint num_a = atoi(num_start_a);
-        gint num_b = atoi(num_start_b);
-        result = num_a - num_b;
-    } else {
-        // Si no tienen números, comparar alfabéticamente
-        result = g_strcmp0(basename_a, basename_b);
-    }
-
-    g_free(basename_a);
-    g_free(basename_b);
-
-    return result;
-}
-
-// Función para limpiar particiones del grupo
-void page3_clear_partitions(Page3Data *data)
-{
-    if (!data) return;
-
-    LOG_INFO("Iniciando limpieza de particiones...");
-
-    // Primero limpiar las filas de particiones usando las referencias almacenadas
-    if (data->partition_rows && data->partitions_group) {
-        LOG_INFO("Eliminando %d filas de particiones", g_list_length(data->partition_rows));
-
-        GList *current_row = data->partition_rows;
-        while (current_row) {
-            AdwActionRow *row = ADW_ACTION_ROW(current_row->data);
-            if (row && GTK_IS_WIDGET(row)) {
-                // Remover la fila del grupo de particiones
-                adw_preferences_group_remove(data->partitions_group, GTK_WIDGET(row));
-                LOG_INFO("Fila de partición removida");
-            }
-            current_row = current_row->next;
-        }
-
-        // Limpiar la lista de referencias a filas
-        g_list_free(data->partition_rows);
-        data->partition_rows = NULL;
-    }
-
-    // Limpiar lista de información de particiones
-    if (data->partitions) {
-        GList *current = data->partitions;
-        while (current) {
-            Page3PartitionInfo *info = (Page3PartitionInfo*)current->data;
-            page3_free_partition_info(info);
-            current = current->next;
-        }
-        g_list_free(data->partitions);
-        data->partitions = NULL;
-    }
-
-    LOG_INFO("Particiones y filas de interfaz limpiadas");
-}
-
-// Función para poblar particiones
-void page3_populate_partitions(Page3Data *data, const gchar *disk_path)
-{
-    if (!data) {
-        LOG_WARNING("page3_populate_partitions: data es NULL");
-        return;
-    }
-    
-    if (!disk_path || strlen(disk_path) == 0) {
-        LOG_WARNING("page3_populate_partitions: disk_path es NULL o está vacío");
-        return;
-    }
-    
-    if (!data->udisks_client) {
-        LOG_WARNING("page3_populate_partitions: udisks_client no está inicializado");
-        return;
-    }
-
-    LOG_INFO("Obteniendo particiones del disco: %s", disk_path);
-
-    // Limpiar particiones anteriores
-    page3_clear_partitions(data);
-
-    LOG_INFO("Particiones anteriores limpiadas, iniciando búsqueda...");
-
-    // Obtener todos los objetos de UDisks2
-    GList *objects = g_dbus_object_manager_get_objects(udisks_client_get_object_manager(data->udisks_client));
-
-    int partition_count = 0;
-    for (GList *l = objects; l != NULL; l = l->next) {
-        UDisksObject *object = UDISKS_OBJECT(l->data);
-        UDisksPartition *partition = udisks_object_peek_partition(object);
-        UDisksBlock *block = udisks_object_peek_block(object);
-
-        if (partition && block) {
-            const gchar *partition_device = udisks_block_get_device(block);
-
-            // Verificar si esta partición pertenece al disco seleccionado
-            if (partition_device && page3_is_partition_of_disk(partition_device, disk_path)) {
-                LOG_INFO("Partición encontrada: %s", partition_device);
-
-                // Crear información de la partición
-                Page3PartitionInfo *info = page3_create_partition_info(partition_device, partition, block, object);
-                if (info) {
-                    // Añadir a la lista
-                    data->partitions = g_list_append(data->partitions, info);
-                    partition_count++;
-                }
-            }
-        }
-    }
-
-    g_list_free_full(objects, g_object_unref);
-
-    // Ordenar la lista de particiones por número
-    if (data->partitions) {
-        data->partitions = g_list_sort(data->partitions, page3_partition_compare_func);
-        LOG_INFO("Particiones ordenadas por número");
-
-        // Añadir particiones ordenadas a la interfaz
-        GList *current = data->partitions;
-        while (current) {
-            Page3PartitionInfo *info = (Page3PartitionInfo*)current->data;
-            page3_add_partition_row(data, info);
-            current = current->next;
-        }
-
-        // Actualizar subtítulos con configuraciones guardadas del disco actual
-        page3_update_all_partition_subtitles(data);
-    }
-
-    if (partition_count == 0) {
-        // Si no hay particiones, mostrar mensaje
-        AdwActionRow *empty_row = ADW_ACTION_ROW(adw_action_row_new());
-        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(empty_row), "No hay particiones");
-        adw_action_row_set_subtitle(empty_row, "El disco no tiene particiones o no se pudieron detectar");
-
-        GtkImage *icon = GTK_IMAGE(gtk_image_new_from_icon_name("dialog-information-symbolic"));
-        adw_action_row_add_prefix(empty_row, GTK_WIDGET(icon));
-
-        adw_preferences_group_add(data->partitions_group, GTK_WIDGET(empty_row));
-
-        // Guardar referencia a la fila vacía también
-        data->partition_rows = g_list_append(data->partition_rows, empty_row);
-    }
-
-    LOG_INFO("Particiones encontradas: %d", partition_count);
-}
-
-// Función para agregar una fila de partición
-void page3_add_partition_row(Page3Data *data, Page3PartitionInfo *partition)
-{
-    if (!data || !partition) return;
-
-    // Crear AdwActionRow
-    AdwActionRow *row = ADW_ACTION_ROW(adw_action_row_new());
-
-    // Configurar título y subtítulo
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), partition->device_path);
-
-    // Obtener configuración guardada para esta partición del disco actual
-    PartitionConfig *config = NULL;
-    const char *current_disk = page3_get_selected_disk();
-    if (data->partition_manager && current_disk &&
-        page3_is_partition_of_disk(partition->device_path, current_disk)) {
-        config = partition_manager_find_config(data->partition_manager, partition->device_path);
-    }
-
-    gchar *subtitle;
-    if (config) {
-        // Mostrar configuración programada
-        GString *subtitle_str = g_string_new(partition->size_formatted);
-
-        // Mostrar filesystem actual vs configurado
-        if (config->format_needed || g_strcmp0(partition->filesystem, config->filesystem) != 0) {
-            g_string_append_printf(subtitle_str, " • %s → %s",
-                                   partition->filesystem,
-                                   config->filesystem);
-            if (config->format_needed) {
-                g_string_append(subtitle_str, " (formatear)");
-            }
-        } else {
-            g_string_append_printf(subtitle_str, " • %s", partition->filesystem);
-        }
-
-        // Mostrar punto de montaje configurado
-        if (config->mount_point) {
-            if (config->is_swap) {
-                g_string_append(subtitle_str, " • swap");
-            } else {
-                g_string_append_printf(subtitle_str, " • %s", config->mount_point);
-            }
-        } else if (partition->mount_point) {
-            g_string_append_printf(subtitle_str, " • %s (actual)", partition->mount_point);
-        }
-
-        subtitle = g_string_free(subtitle_str, FALSE);
-    } else {
-        // Mostrar información actual sin configuración
-        subtitle = g_strdup_printf("%s • %s%s%s",
-                                   partition->size_formatted,
-                                   partition->filesystem,
-                                   partition->mount_point ? " • " : "",
-                                   partition->mount_point ? partition->mount_point : "");
-    }
-
-    adw_action_row_set_subtitle(row, subtitle);
-    g_free(subtitle);
-
-    // Añadir icono según el tipo de filesystem
-    GtkImage *icon = GTK_IMAGE(gtk_image_new_from_icon_name(page3_get_filesystem_icon(partition->filesystem)));
-    adw_action_row_add_prefix(row, GTK_WIDGET(icon));
-
-    // Añadir botón de configuración
-    GtkButton *config_button = GTK_BUTTON(gtk_button_new_from_icon_name("list-add-symbolic"));
-    gtk_widget_set_valign(GTK_WIDGET(config_button), GTK_ALIGN_CENTER);
-    gtk_widget_set_tooltip_text(GTK_WIDGET(config_button),
-        i18n_t("Configurar partición", "Configure partition", "Настроить раздел"));
-
-    // Añadir clases CSS
-    gtk_widget_add_css_class(GTK_WIDGET(config_button), "flat");
-    gtk_widget_add_css_class(GTK_WIDGET(config_button), "circular");
-
-    // Conectar señal
-    g_signal_connect(config_button, "clicked", G_CALLBACK(on_page3_partition_configure_clicked), partition);
-
-    adw_action_row_add_suffix(row, GTK_WIDGET(config_button));
-
-    // Añadir al grupo
-    adw_preferences_group_add(data->partitions_group, GTK_WIDGET(row));
-
-    // Guardar referencia a la fila para poder eliminarla después
-    data->partition_rows = g_list_append(data->partition_rows, row);
-
-    LOG_INFO("Fila de partición añadida: %s", partition->device_path);
-}
-
-// Función para crear información de partición
-Page3PartitionInfo* page3_create_partition_info(const gchar *device_path, UDisksPartition *partition, UDisksBlock *block, UDisksObject *object)
-{
-    if (!device_path || !block) return NULL;
-
-    Page3PartitionInfo *info = g_malloc0(sizeof(Page3PartitionInfo));
-
-    // Información básica
-    info->device_path = g_strdup(device_path);
-    info->size = udisks_block_get_size(block);
-    info->size_formatted = page3_format_partition_size(info->size);
-
-    // Obtener filesystem
-    UDisksFilesystem *filesystem = udisks_object_peek_filesystem(object);
-    if (filesystem) {
-        info->filesystem = g_strdup(udisks_block_get_id_type(block));
-
-        // Obtener puntos de montaje
-        const gchar *const *mount_points = udisks_filesystem_get_mount_points(filesystem);
-        if (mount_points && mount_points[0]) {
-            info->mount_point = g_strdup(mount_points[0]);
-            info->is_mounted = TRUE;
-        }
-    } else {
-        info->filesystem = g_strdup("Sin formato");
-        info->is_mounted = FALSE;
-    }
-
-    // Obtener label y UUID
-    info->label = g_strdup(udisks_block_get_id_label(block));
-    info->uuid = g_strdup(udisks_block_get_id_uuid(block));
-
-    // Si no hay label, usar un nombre genérico
-    if (!info->label || strlen(info->label) == 0) {
-        g_free(info->label);
-        info->label = g_strdup(g_path_get_basename(device_path));
-    }
-
-    return info;
-}
-
-// Función para liberar información de partición
-void page3_free_partition_info(Page3PartitionInfo *info)
-{
-    if (!info) return;
-
-    g_free(info->device_path);
-    g_free(info->filesystem);
-    g_free(info->mount_point);
-    g_free(info->size_formatted);
-    g_free(info->label);
-    g_free(info->uuid);
-    g_free(info);
-}
-
-// Función para verificar si una partición pertenece a un disco
-gboolean page3_is_partition_of_disk(const gchar *partition_path, const gchar *disk_path)
-{
-    if (!partition_path || !disk_path) return FALSE;
-
-    // Extraer el nombre base del disco (ej: /dev/sda -> sda)
-    gchar *disk_name = g_path_get_basename(disk_path);
-
-    // Verificar si la partición comienza con el nombre del disco
-    gchar *partition_name = g_path_get_basename(partition_path);
-    gboolean is_partition = g_str_has_prefix(partition_name, disk_name);
-
-    g_free(disk_name);
-    g_free(partition_name);
-
-    return is_partition;
-}
-
-// Función para formatear tamaño de partición (usando mismo método que DiskManager)
-gchar* page3_format_partition_size(guint64 size_bytes)
-{
-    // Usar estándar binario: size / 1073741824.0 para GiB
-    if (size_bytes >= 1099511627776ULL) {
-        return g_strdup_printf("%.2f TiB", size_bytes / 1099511627776.0);
-    } else if (size_bytes >= 1073741824ULL) {
-        return g_strdup_printf("%.2f GiB", size_bytes / 1073741824.0);
-    } else if (size_bytes >= 1048576ULL) {
-        return g_strdup_printf("%.2f MiB", size_bytes / 1048576.0);
-    } else if (size_bytes >= 1024ULL) {
-        return g_strdup_printf("%.2f KiB", size_bytes / 1024.0);
-    } else {
-        return g_strdup_printf("%lu bytes", size_bytes);
-    }
-}
-
-// Función para obtener icono según el filesystem
-const gchar* page3_get_filesystem_icon(const gchar *filesystem)
-{
-    if (!filesystem) return "drive-harddisk-symbolic";
-
-    if (g_str_has_prefix(filesystem, "ext")) {
-        return "drive-harddisk-symbolic";
-    } else if (g_str_equal(filesystem, "ntfs")) {
-        return "drive-harddisk-symbolic";
-    } else if (g_str_equal(filesystem, "fat32") || g_str_equal(filesystem, "vfat")) {
-        return "drive-removable-media-symbolic";
-    } else if (g_str_equal(filesystem, "swap")) {
-        return "drive-harddisk-symbolic";
-    } else if (g_str_equal(filesystem, "btrfs")) {
-        return "drive-harddisk-symbolic";
-    } else if (g_str_equal(filesystem, "xfs")) {
-        return "drive-harddisk-symbolic";
-    } else {
-        return "drive-harddisk-symbolic";
-    }
-}
-
-// Función pública para actualizar particiones (llamada desde disk_manager)
-void page3_refresh_partitions(void)
-{
-    if (!g_page3_data) return;
-
-    const char *selected_disk = page3_get_selected_disk();
-    if (selected_disk) {
-        LOG_INFO("Refrescando particiones para disco: %s", selected_disk);
-        page3_update_manual_partitions_info(g_page3_data);
-    }
-}
 
 // Función callback para cuando cambia el disco seleccionado
 void page3_on_disk_changed(const gchar *disk_path)
@@ -1300,263 +713,25 @@ void page3_on_disk_changed(const gchar *disk_path)
 
     LOG_INFO("Disco cambiado en page3: %s", disk_path ? disk_path : "NULL");
 
-    // Limpiar configuraciones del disco anterior
-    if (disk_path) {
-        page3_clear_previous_disk_configs(g_page3_data, disk_path);
+    // El diseño manual se hizo para el disco anterior: ya no es válido.
+    // Si el editor está a la vista, volver a la selección de disco y soltarlo.
+    if (g_page3_data->manual_page && g_page3_data->navigation_view) {
+        adw_navigation_view_pop_to_tag(g_page3_data->navigation_view, "disk_selection");
+        adw_navigation_page_set_child(g_page3_data->manual_page, NULL);
     }
+    partition_manual_reset();
 
-    // Actualizar información del disco si estamos en la página de particiones manuales
-    if (disk_path) {
-        page3_update_manual_partitions_info(g_page3_data);
-        // Actualizar subtítulos para reflejar que no hay configuraciones del disco anterior
-        page3_update_all_partition_subtitles(g_page3_data);
-    }
+    if (g_page3_data->manual_partition_radio &&
+        gtk_check_button_get_active(g_page3_data->manual_partition_radio))
+        page3_update_next_button_sensitivity(g_page3_data, TRUE);
 }
 
-// Función para limpiar configuraciones de particiones que no pertenecen al disco actual
-void page3_clear_previous_disk_configs(Page3Data *data, const gchar *current_disk_path)
-{
-    if (!data || !data->partition_manager || !current_disk_path) return;
 
-    LOG_INFO("Limpiando configuraciones de particiones no pertenecientes al disco: %s", current_disk_path);
 
-    // Obtener todas las configuraciones actuales
-    GList *configs = partition_manager_get_configs(data->partition_manager);
-    GList *configs_to_remove = NULL;
 
-    // Encontrar configuraciones que no pertenecen al disco actual
-    GList *current = configs;
-    while (current) {
-        PartitionConfig *config = (PartitionConfig*)current->data;
 
-        // Verificar si la partición pertenece al disco actual
-        if (!page3_is_partition_of_disk(config->device_path, current_disk_path)) {
-            configs_to_remove = g_list_prepend(configs_to_remove, g_strdup(config->device_path));
-            LOG_INFO("Marcando para eliminar configuración: %s (no pertenece a %s)",
-                     config->device_path, current_disk_path);
-        }
 
-        current = current->next;
-    }
 
-    // Eliminar las configuraciones que no pertenecen al disco actual
-    current = configs_to_remove;
-    while (current) {
-        gchar *device_path = (gchar*)current->data;
-        partition_manager_remove_config(data->partition_manager, device_path);
-        LOG_INFO("Configuración eliminada: %s", device_path);
-        g_free(device_path);
-        current = current->next;
-    }
-
-    g_list_free(configs_to_remove);
-
-    LOG_INFO("Limpieza de configuraciones completada para disco: %s", current_disk_path);
-}
-
-// Función para obtener el disco actualmente seleccionado
-gchar* page3_get_current_selected_disk(Page3Data *data)
-{
-    if (!data || !data->disk_combo) return NULL;
-
-    // Obtener el disco seleccionado del combo
-    const gchar *selected_disk = page3_get_selected_disk();
-    return selected_disk ? g_strdup(selected_disk) : NULL;
-}
-
-// Función para verificar si una configuración pertenece al disco actual
-gboolean page3_config_belongs_to_current_disk(Page3Data *data, const gchar *device_path)
-{
-    if (!data || !device_path) return FALSE;
-
-    gchar *current_disk = page3_get_current_selected_disk(data);
-    if (!current_disk) return FALSE;
-
-    gboolean belongs = page3_is_partition_of_disk(device_path, current_disk);
-    g_free(current_disk);
-
-    return belongs;
-}
-
-// Callback para configurar partición
-void on_page3_partition_configure_clicked(GtkButton *button, gpointer user_data)
-{
-    Page3PartitionInfo *partition = (Page3PartitionInfo*)user_data;
-
-    if (!partition || !g_page3_data || !g_page3_data->partition_manager) return;
-
-    LOG_INFO("Configurando partición: %s", partition->device_path);
-
-    // Mostrar diálogo de configuración de partición
-    partition_manager_show_dialog(g_page3_data->partition_manager,
-                                 partition->device_path,
-                                 partition->filesystem,
-                                 partition->mount_point,
-                                 NULL);
-}
-
-// Función para actualizar el subtítulo de una fila específica
-void page3_update_partition_row_subtitle(Page3Data *data, const gchar *device_path)
-{
-    if (!data || !device_path) return;
-
-    // Buscar la fila correspondiente al device_path
-    GList *row_item = data->partition_rows;
-    GList *partition_item = data->partitions;
-
-    while (row_item && partition_item) {
-        AdwActionRow *row = ADW_ACTION_ROW(row_item->data);
-        Page3PartitionInfo *partition = (Page3PartitionInfo*)partition_item->data;
-
-        if (g_strcmp0(partition->device_path, device_path) == 0) {
-            // Encontramos la fila, actualizar su subtítulo
-            PartitionConfig *config = NULL;
-            const char *current_disk = page3_get_selected_disk();
-            if (data->partition_manager && current_disk &&
-                page3_is_partition_of_disk(device_path, current_disk)) {
-                config = partition_manager_find_config(data->partition_manager, device_path);
-            }
-
-            gchar *subtitle;
-            if (config) {
-                // Mostrar configuración programada
-                GString *subtitle_str = g_string_new(partition->size_formatted);
-
-                // Mostrar filesystem actual vs configurado
-                if (config->format_needed || g_strcmp0(partition->filesystem, config->filesystem) != 0) {
-                    g_string_append_printf(subtitle_str, " • %s → %s",
-                                           partition->filesystem,
-                                           config->filesystem);
-                    if (config->format_needed) {
-                        g_string_append(subtitle_str, " (formatear)");
-                    }
-                } else {
-                    g_string_append_printf(subtitle_str, " • %s", partition->filesystem);
-                }
-
-                // Mostrar punto de montaje configurado
-                if (config->mount_point) {
-                    if (config->is_swap) {
-                        g_string_append(subtitle_str, " • swap");
-                    } else {
-                        g_string_append_printf(subtitle_str, " • %s", config->mount_point);
-                    }
-                } else if (partition->mount_point) {
-                    g_string_append_printf(subtitle_str, " • %s (actual)", partition->mount_point);
-                }
-
-                subtitle = g_string_free(subtitle_str, FALSE);
-            } else {
-                // Mostrar información actual sin configuración
-                subtitle = g_strdup_printf("%s • %s%s%s",
-                                           partition->size_formatted,
-                                           partition->filesystem,
-                                           partition->mount_point ? " • " : "",
-                                           partition->mount_point ? partition->mount_point : "");
-            }
-
-            adw_action_row_set_subtitle(row, subtitle);
-            g_free(subtitle);
-
-            LOG_INFO("Subtítulo actualizado para partición: %s", device_path);
-            break;
-        }
-
-        row_item = row_item->next;
-        partition_item = partition_item->next;
-    }
-}
-
-// Función para actualizar todos los subtítulos de las filas
-void page3_update_all_partition_subtitles(Page3Data *data)
-{
-    if (!data) return;
-
-    GList *row_item = data->partition_rows;
-    GList *partition_item = data->partitions;
-
-    while (row_item && partition_item) {
-        AdwActionRow *row = ADW_ACTION_ROW(row_item->data);
-        Page3PartitionInfo *partition = (Page3PartitionInfo*)partition_item->data;
-
-        // Obtener configuración guardada para esta partición del disco actual
-        PartitionConfig *config = NULL;
-        const char *current_disk = page3_get_selected_disk();
-        if (data->partition_manager && current_disk &&
-            page3_is_partition_of_disk(partition->device_path, current_disk)) {
-            config = partition_manager_find_config(data->partition_manager, partition->device_path);
-        }
-
-        gchar *subtitle;
-        if (config) {
-            // Mostrar configuración programada
-            GString *subtitle_str = g_string_new(partition->size_formatted);
-
-            // Mostrar filesystem actual vs configurado
-            if (config->format_needed || g_strcmp0(partition->filesystem, config->filesystem) != 0) {
-                g_string_append_printf(subtitle_str, " • %s → %s",
-                                       partition->filesystem,
-                                       config->filesystem);
-                if (config->format_needed) {
-                    g_string_append(subtitle_str, " (formatear)");
-                }
-            } else {
-                g_string_append_printf(subtitle_str, " • %s", partition->filesystem);
-            }
-
-            // Mostrar punto de montaje configurado
-            if (config->mount_point) {
-                if (config->is_swap) {
-                    g_string_append(subtitle_str, " • swap");
-                } else {
-                    g_string_append_printf(subtitle_str, " • %s", config->mount_point);
-                }
-            } else if (partition->mount_point) {
-                g_string_append_printf(subtitle_str, " • %s (actual)", partition->mount_point);
-            }
-
-            subtitle = g_string_free(subtitle_str, FALSE);
-        } else {
-            // Mostrar información actual sin configuración
-            subtitle = g_strdup_printf("%s • %s%s%s",
-                                       partition->size_formatted,
-                                       partition->filesystem,
-                                       partition->mount_point ? " • " : "",
-                                       partition->mount_point ? partition->mount_point : "");
-        }
-
-        adw_action_row_set_subtitle(row, subtitle);
-        g_free(subtitle);
-
-        row_item = row_item->next;
-        partition_item = partition_item->next;
-    }
-
-    LOG_INFO("Subtítulos actualizados para todas las particiones");
-}
-
-// Callback para cuando se guarda la configuración de partición
-void on_partition_config_saved(PartitionConfig *config, gpointer user_data)
-{
-    Page3Data *data = (Page3Data*)user_data;
-
-    if (!data || !config) return;
-
-    LOG_INFO("Configuración de partición guardada: %s -> %s",
-             config->device_path,
-             config->mount_point ? config->mount_point : "Sin punto de montaje");
-
-    // Actualizar el subtítulo de la fila correspondiente solo si pertenece al disco actual
-    const char *current_disk = page3_get_selected_disk();
-    if (current_disk && page3_is_partition_of_disk(config->device_path, current_disk)) {
-        page3_update_partition_row_subtitle(data, config->device_path);
-    }
-
-    // Si estamos en modo manual, actualizar sensibilidad del botón siguiente
-    if (data->manual_partition_radio && gtk_check_button_get_active(data->manual_partition_radio)) {
-        page3_update_next_button_sensitivity(data, TRUE);
-    }
-}
 
 
 
@@ -1607,15 +782,13 @@ void page3_update_next_button_sensitivity(Page3Data *data, gboolean is_manual_mo
     if (next_button) {
         LOG_INFO("Botón siguiente encontrado exitosamente");
         if (is_manual_mode) {
-            // En modo manual, desactivar el botón hasta que se configure al menos una partición
-            gboolean has_root_partition = FALSE;
-            if (data->partition_manager) {
-                has_root_partition = partition_manager_has_root_partition(data->partition_manager);
-            }
-            gtk_widget_set_sensitive(next_button, has_root_partition);
-            LOG_INFO("Botón siguiente %s (modo manual, partición root: %s)",
-                     has_root_partition ? "activado" : "desactivado",
-                     has_root_partition ? "sí" : "no");
+            // En modo manual, el botón solo se activa si el diseño del editor
+            // tiene una partición raíz («/»)
+            gboolean configured = partition_manual_is_configured();
+            gtk_widget_set_sensitive(next_button, configured);
+            LOG_INFO("Botón siguiente %s (modo manual, partición raíz: %s)",
+                     configured ? "activado" : "desactivado",
+                     configured ? "sí" : "no");
         } else {
             // En modo automático, activar el botón
             gtk_widget_set_sensitive(next_button, TRUE);
@@ -1687,130 +860,24 @@ void page3_load_partition_mode(Page3Data *data)
         return;
     }
 
-    LOG_INFO("=== page3_load_partition_mode INICIADO ===");
+    // Leer solo PARTITION_MODE. (Antes se volcaba el archivo entero al log,
+    // contraseñas incluidas.)
+    gchar *mode_value = vars_get("PARTITION_MODE");
+    gboolean is_manual = g_strcmp0(mode_value, "manual") == 0;
 
-    // Leer el archivo variables.sh
-    gchar *variables_content = NULL;
-    GError *error = NULL;
-
-    gchar *bash_file_path = g_build_filename(".", "data", "bash", "variables.sh", NULL);
-    LOG_INFO("Intentando cargar archivo: %s", bash_file_path);
-
-    if (g_file_get_contents(bash_file_path, &variables_content, NULL, &error)) {
-        LOG_INFO("Archivo variables.sh leído exitosamente");
-        LOG_INFO("Contenido del archivo:\n%s", variables_content);
-
-        // Buscar la línea PARTITION_MODE
-        gchar **lines = g_strsplit(variables_content, "\n", -1);
-        gboolean partition_mode_found = FALSE;
-
-        LOG_INFO("Buscando línea PARTITION_MODE en %d líneas...", g_strv_length(lines));
-
-        for (int i = 0; lines[i]; i++) {
-            gchar *line = g_strstrip(lines[i]);
-            LOG_INFO("Línea %d: '%s'", i, line);
-
-            if (g_str_has_prefix(line, "PARTITION_MODE=")) {
-                LOG_INFO("¡Línea PARTITION_MODE encontrada!");
-                partition_mode_found = TRUE;
-
-                gchar *mode_value = strchr(line, '=');
-                if (mode_value) {
-                    mode_value++; // Saltar el '='
-                    LOG_INFO("Valor inicial después del '=': '%s'", mode_value);
-
-                    // Remover comillas si existen
-                    mode_value = g_strstrip(mode_value);
-                    LOG_INFO("Valor después de strstrip: '%s'", mode_value);
-
-                    if (mode_value[0] == '"' && mode_value[strlen(mode_value)-1] == '"') {
-                        mode_value[strlen(mode_value)-1] = '\0';
-                        mode_value++;
-                        LOG_INFO("Valor después de remover comillas: '%s'", mode_value);
-                    }
-
-                    // Establecer el radio button correspondiente
-                    if (g_strcmp0(mode_value, "manual") == 0) {
-                        LOG_INFO("Estableciendo modo manual");
-                        gtk_check_button_set_active(data->manual_partition_radio, TRUE);
-                        LOG_INFO("Radio button manual activado");
-                    } else {
-                        LOG_INFO("Estableciendo modo auto (valor: '%s')", mode_value);
-                        gtk_check_button_set_active(data->auto_partition_radio, TRUE);
-                        LOG_INFO("Radio button auto activado");
-                    }
-
-                    // Actualizar sensibilidad del botón siguiente
-                    gboolean is_manual = g_strcmp0(mode_value, "manual") == 0;
-                    LOG_INFO("Actualizando sensibilidad del botón siguiente (manual: %s)", is_manual ? "TRUE" : "FALSE");
-                    page3_update_next_button_sensitivity(data, is_manual);
-
-                    break;
-                } else {
-                    LOG_WARNING("No se encontró '=' en la línea PARTITION_MODE");
-                }
-            }
-        }
-
-        if (!partition_mode_found) {
-            LOG_WARNING("No se encontró la línea PARTITION_MODE en el archivo");
-        }
-
-        g_strfreev(lines);
-        g_free(variables_content);
-    } else {
-        LOG_WARNING("No se pudo cargar variables.sh: %s", error ? error->message : "Error desconocido");
-        if (error) g_error_free(error);
-
-        // Establecer modo por defecto
-        LOG_INFO("Estableciendo modo por defecto: auto");
+    if (is_manual)
+        gtk_check_button_set_active(data->manual_partition_radio, TRUE);
+    else
         gtk_check_button_set_active(data->auto_partition_radio, TRUE);
-        LOG_INFO("Radio button auto activado por defecto");
-    }
 
-    g_free(bash_file_path);
-    LOG_INFO("=== page3_load_partition_mode FINALIZADO ===");
+    if (mode_value)
+        page3_update_next_button_sensitivity(data, is_manual);
+
+    LOG_INFO("Modo de particionado cargado: %s", is_manual ? "manual" : "auto");
+    g_free(mode_value);
+
 }
 
-// Funciones adicionales para manejo de particiones
-void page3_init_partition_manager(Page3Data *data)
-{
-    if (!data) return;
-
-    // Crear manejador de particiones
-    data->partition_manager = partition_manager_new();
-    if (!data->partition_manager) {
-        LOG_ERROR("No se pudo crear el PartitionManager");
-        return;
-    }
-
-    // Cargar diálogo de partición
-    GtkBuilder *partition_builder = gtk_builder_new_from_resource("/org/gtk/arcris/window_partition.ui");
-    if (!partition_builder) {
-        LOG_ERROR("No se pudo cargar window_partition.ui");
-        partition_manager_free(data->partition_manager);
-        data->partition_manager = NULL;
-        return;
-    }
-
-    // Inicializar widgets del manejador de particiones
-    if (!partition_manager_init(data->partition_manager, partition_builder)) {
-        LOG_ERROR("No se pudieron inicializar los widgets del PartitionManager");
-        partition_manager_free(data->partition_manager);
-        data->partition_manager = NULL;
-        g_object_unref(partition_builder);
-        return;
-    }
-
-    // Configurar callback para cuando se guarda la configuración
-    partition_manager_set_save_callback(data->partition_manager,
-                                       on_partition_config_saved,
-                                       data);
-
-    g_object_unref(partition_builder);
-
-    LOG_INFO("PartitionManager inicializado correctamente para page3");
-}
 
 // Callback para el botón de configurar disco (abre window_disk)
 void on_page3_configure_disk_clicked(GtkButton *button, gpointer user_data)
@@ -1827,235 +894,53 @@ void on_page3_configure_disk_clicked(GtkButton *button, gpointer user_data)
 // FUNCIONES PARA DETECTAR INFORMACIÓN DEL DISCO
 // ============================================================================
 
-// Función para obtener el tipo de tabla de particiones (GPT/MBR)
-gchar* page3_get_partition_table_type(const gchar *disk_path)
-{
-    if (!disk_path) return g_strdup("Desconocido");
 
-    // Usar lsblk para obtener tipo de tabla de particiones
-    gchar *command = g_strdup_printf("/bin/sh -c \"lsblk -o PTTYPE %s | tail -1\"", disk_path);
-    LOG_INFO("=== DEBUG: Ejecutando comando: %s ===", command);
-
-    gchar *output = NULL;
-    gchar *error_output = NULL;
-    GError *error = NULL;
-    gint exit_status = 0;
-
-    // Usar g_spawn_command_line_sync con captura de stderr
-    if (g_spawn_command_line_sync(command, &output, &error_output, &exit_status, &error)) {
-        LOG_INFO("=== DEBUG: Comando ejecutado exitosamente ===");
-        LOG_INFO("=== DEBUG: Exit status: %d ===", exit_status);
-        LOG_INFO("=== DEBUG: Output crudo: '%s' ===", output ? output : "NULL");
-        LOG_INFO("=== DEBUG: Error output: '%s' ===", error_output ? error_output : "NULL");
-
-        if (exit_status == 0 && output) {
-            g_strstrip(output);
-            LOG_INFO("=== DEBUG: Output después de strip: '%s' ===", output);
-            LOG_INFO("=== DEBUG: Longitud del output: %zu ===", strlen(output));
-
-            if (strlen(output) > 0 && !g_str_equal(output, "")) {
-                LOG_INFO("=== DEBUG: Comparando output con tipos conocidos ===");
-
-                // Convertir la salida de lsblk a formato estándar
-                if (g_strcmp0(output, "gpt") == 0 || g_strcmp0(output, "GPT") == 0) {
-                    LOG_INFO("=== DEBUG: MATCH ENCONTRADO: '%s' -> Devolviendo GPT ===", output);
-                    g_free(output);
-                    g_free(error_output);
-                    g_free(command);
-                    return g_strdup("GPT");
-                } else if (g_strcmp0(output, "dos") == 0 || g_strcmp0(output, "mbr") == 0 || g_strcmp0(output, "MBR") == 0) {
-                    LOG_INFO("=== DEBUG: MATCH ENCONTRADO: '%s' -> Devolviendo MBR ===", output);
-                    g_free(output);
-                    g_free(error_output);
-                    g_free(command);
-                    return g_strdup("MBR");
-                } else if (strlen(output) > 0) {
-                    // Para otros tipos específicos, mapear apropiadamente
-                    LOG_INFO("=== DEBUG: Tipo desconocido '%s' -> Devolviendo MBR por defecto ===", output);
-                    g_free(output);
-                    g_free(error_output);
-                    g_free(command);
-                    return g_strdup("Sin Etiqueta");
-                }
-            } else {
-                LOG_WARNING("=== DEBUG: Output vacío o nulo ===");
-            }
-        } else {
-            LOG_WARNING("lsblk falló con código de salida: %d", exit_status);
-            if (error_output && strlen(error_output) > 0) {
-                LOG_WARNING("Error de lsblk: %s", error_output);
-            }
-        }
-
-        g_free(output);
-        g_free(error_output);
-    } else {
-        LOG_ERROR("=== DEBUG: Error al ejecutar comando lsblk ===");
-    }
-
-    if (error) {
-        LOG_WARNING("Error ejecutando lsblk: %s", error->message);
-        g_error_free(error);
-    }
-
-    g_free(command);
-
-    // Como fallback, intentar detectar con otro método
-    // Método alternativo usando file
-    command = g_strdup_printf("file -s %s", disk_path);
-    output = NULL;
-    error = NULL;
-
-    if (g_spawn_command_line_sync(command, &output, NULL, NULL, &error)) {
-        if (output) {
-            g_strstrip(output);
-            if (strstr(output, "GPT") != NULL || strstr(output, "GUID") != NULL) {
-                g_free(output);
-                g_free(command);
-                return g_strdup("GPT");
-            } else if (strstr(output, "DOS") != NULL || strstr(output, "MBR") != NULL) {
-                g_free(output);
-                g_free(command);
-                return g_strdup("MBR");
-            }
-            g_free(output);
-        }
-    }
-
-    if (error) {
-        g_error_free(error);
-    }
-
-    g_free(command);
-
-    // Si todo falla, asumir MBR como predeterminado
-    return g_strdup("MBR");
-}
-
-// Función para obtener el tipo de firmware (UEFI/BIOS Legacy)
-gchar* page3_get_firmware_type(void)
-{
-    // Verificar si existe el directorio /sys/firmware/efi
-    if (g_file_test("/sys/firmware/efi", G_FILE_TEST_IS_DIR)) {
-        return g_strdup("UEFI");
-    }
-
-    // Método alternativo: verificar si existe /sys/firmware/efi/efivars
-    if (g_file_test("/sys/firmware/efi/efivars", G_FILE_TEST_IS_DIR)) {
-        return g_strdup("UEFI");
-    }
-
-    // Método alternativo: usar efibootmgr para verificar UEFI
-    gchar *output = NULL;
-    GError *error = NULL;
-
-    if (g_spawn_command_line_sync("efibootmgr -v", &output, NULL, NULL, &error)) {
-        if (output && strlen(output) > 0) {
-            g_free(output);
-            return g_strdup("UEFI");
-        }
-        g_free(output);
-    }
-
-    if (error) {
-        g_error_free(error);
-    }
-
-    // Si no se puede determinar que es UEFI, asumir BIOS Legacy
-    return g_strdup("BIOS Legacy");
-}
 
 void page3_update_language(void)
 {
     if (!g_page3_data) return;
 
+    // Editor de particionado manual y título de su página
+    partition_manual_update_language();
+    if (g_page3_data->manual_page)
+        adw_navigation_page_set_title(g_page3_data->manual_page, i18n_t("Particionado Manual"));
+
     // Página principal: status page
     if (g_page3_data->status_page) {
         adw_status_page_set_title(g_page3_data->status_page,
-            i18n_t("Seleccionar Disco", "Select Disk", "Выбор диска"));
+            i18n_t("Seleccionar Disco"));
         adw_status_page_set_description(g_page3_data->status_page,
-            i18n_t("Selecciona un disco de la lista de dispositivos disponibles",
-                   "Select a disk from the list of available devices",
-                   "Выберите диск из списка доступных устройств"));
+            i18n_t("Selecciona un disco de la lista de dispositivos disponibles"));
     }
 
     // Grupo lista de discos
     if (g_page3_data->group_disco_lista)
         adw_preferences_group_set_title(g_page3_data->group_disco_lista,
-            i18n_t("Lista de Discos:", "Disk List:", "Список дисков:"));
+            i18n_t("Lista de Discos:"));
 
     // Combo de dispositivos
     if (g_page3_data->disk_combo)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page3_data->disk_combo),
-            i18n_t("Dispositivo", "Device", "Устройство"));
+            i18n_t("Dispositivo"));
 
     // Grupo opciones de particionado
     if (g_page3_data->group_opciones)
         adw_preferences_group_set_title(g_page3_data->group_opciones,
-            i18n_t("Elige una opción", "Choose an option", "Выберите вариант"));
+            i18n_t("Elige una opción"));
 
     // Fila: borrar e instalar
     if (g_page3_data->auto_partition_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page3_data->auto_partition_row),
-            i18n_t("Borra el disco e Instala Arch Linux",
-                   "Erase disk and Install Arch Linux",
-                   "Очистить диск и установить Arch Linux"));
+            i18n_t("Borra el disco e Instala Arch Linux"));
         adw_action_row_set_subtitle(g_page3_data->auto_partition_row,
-            i18n_t("Eliminará todos los datos del disco seleccionado",
-                   "Will erase all data on the selected disk",
-                   "Удалит все данные на выбранном диске"));
+            i18n_t("Eliminará todos los datos del disco seleccionado"));
     }
 
     // Fila: particionado manual
     if (g_page3_data->manual_partition_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page3_data->manual_partition_row),
-            i18n_t("Particionado Manual", "Manual Partitioning", "Ручное разбиение"));
+            i18n_t("Particionado Manual"));
         adw_action_row_set_subtitle(g_page3_data->manual_partition_row,
-            i18n_t("Puede crear y asignar montajes para instalar Arch Linux",
-                   "You can create and assign mount points to install Arch Linux",
-                   "Можно создать и назначить точки монтирования для установки Arch Linux"));
+            i18n_t("Puede crear y asignar montajes para instalar Arch Linux"));
     }
-
-    // Grupo de particiones del disco (página manual)
-    if (g_page3_data->partitions_group) {
-        adw_preferences_group_set_title(g_page3_data->partitions_group,
-            i18n_t("Particiones del disco", "Disk Partitions", "Разделы диска"));
-        adw_preferences_group_set_description(g_page3_data->partitions_group,
-            i18n_t("Presiona + para seleccionar los puntos de montaje",
-                   "Press + to select the mount points",
-                   "Нажмите + для выбора точек монтирования"));
-    }
-
-    // Página manual de particiones
-    if (g_page3_data->manual_status_page) {
-        adw_status_page_set_title(g_page3_data->manual_status_page,
-            i18n_t("Partición Manual", "Manual Partition", "Ручное разбиение"));
-        adw_status_page_set_description(g_page3_data->manual_status_page,
-            i18n_t("Configura las particiones usando Gparted en el disco seleccionado",
-                   "Configure partitions using Gparted on the selected disk",
-                   "Настройте разделы с помощью Gparted на выбранном диске"));
-    }
-
-    // Botón Gparted
-    if (g_page3_data->gparted_button)
-        gtk_widget_set_tooltip_text(GTK_WIDGET(g_page3_data->gparted_button),
-            i18n_t("Abrir Gparted para edición avanzada",
-                   "Open Gparted for advanced editing",
-                   "Открыть Gparted для расширенного редактирования"));
-    if (g_page3_data->gparted_label)
-        gtk_label_set_text(g_page3_data->gparted_label,
-            i18n_t(" Abrir Gparted", " Open Gparted", " Открыть Gparted"));
-
-    // Tooltip botón actualizar particiones
-    if (g_page3_data->refresh_partitions_button)
-        gtk_widget_set_tooltip_text(GTK_WIDGET(g_page3_data->refresh_partitions_button),
-            i18n_t("Actualizar lista", "Refresh list", "Обновить список"));
-
-    // Diálogo de configuración de partición
-    if (g_page3_data->partition_manager)
-        partition_manager_update_language(g_page3_data->partition_manager);
-
-    // Sub-ventana de configuración del disco
-    if (g_page3_data->window_disk)
-        window_disk_update_language(g_page3_data->window_disk);
 }

@@ -32,6 +32,7 @@ package() {
   install -dm755 "${pkgdir}/usr/share/${pkgname}/data/bash/xmonad"
   install -dm755 "${pkgdir}/usr/share/${pkgname}/data/bash/btrfs"
   install -dm755 "${pkgdir}/usr/share/${pkgname}/data/bash/i3"
+  install -dm755 "${pkgdir}/usr/share/${pkgname}/data/bash/mango"
   install -dm755 "${pkgdir}/usr/share/${pkgname}/data/bash/rofi"
   install -dm755 "${pkgdir}/usr/bin"
 
@@ -64,7 +65,7 @@ package() {
   install -m644 data/bash/xmonad/xmonad.hs "${pkgdir}/usr/share/${pkgname}/data/bash/xmonad/"
 
   # Install btrfs configuration files
-  install -m644 data/bash/btrfs/btrfs-guide "${pkgdir}/usr/share/${pkgname}/data/bash/btrfs/"
+  install -m644 data/bash/btrfs/btrfs-help "${pkgdir}/usr/share/${pkgname}/data/bash/btrfs/"
   install -m644 data/bash/btrfs/btrfs-maintenance "${pkgdir}/usr/share/${pkgname}/data/bash/btrfs/"
   install -m644 data/bash/btrfs/btrfs-maintenance.service "${pkgdir}/usr/share/${pkgname}/data/bash/btrfs/"
   install -m644 data/bash/btrfs/btrfs-maintenance.timer "${pkgdir}/usr/share/${pkgname}/data/bash/btrfs/"
@@ -75,6 +76,7 @@ package() {
   # Install i3wm configuration files
   install -m644 data/bash/i3/atajos.txt "${pkgdir}/usr/share/${pkgname}/data/bash/i3/"
   install -m644 data/bash/i3/i3-config.zip "${pkgdir}/usr/share/${pkgname}/data/bash/i3/"
+  install -m644 data/bash/mango/mango.zip "${pkgdir}/usr/share/${pkgname}/data/bash/mango/"
   install -m644 data/bash/rofi/config.rasi "${pkgdir}/usr/share/${pkgname}/data/bash/rofi/"
 
   # Install other data files

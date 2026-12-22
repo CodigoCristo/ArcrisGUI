@@ -18,16 +18,30 @@ typedef struct _Page7Data {
     AdwPreferencesGroup *group_disco;
     AdwPreferencesGroup *group_usuario;
     AdwPreferencesGroup *group_personalizacion;
-    AdwPreferencesGroup *group_sistema;
 
     // Widgets de Sistema Local
+    // Extras y repositorios (bloque Sistema)
+    AdwExpanderRow *extras_expander;
+    AdwActionRow *extras_bootloader_row;
+    AdwActionRow *extras_shell_row;
+    AdwActionRow *extras_dm_row;
+    AdwActionRow *extras_tools_row;
+    AdwActionRow *repositorios_row;
+    GtkButton *edit_extras_button;
+    GtkButton *edit_repositorios_button;
+
+    AdwExpanderRow *sistema_expander;
+    AdwExpanderRow *sistema_local_expander;
+    AdwExpanderRow *usuario_expander;
+    AdwExpanderRow *personalizacion_expander;
     AdwActionRow *teclado_row;
+    AdwActionRow *teclado_tty_row;
     AdwActionRow *zona_horaria_row;
     AdwActionRow *ubicacion_row;
     
     // Widgets de Selección de Disco
-    AdwActionRow *disco_seleccionado_row;
-    AdwActionRow *firmware_row;
+    AdwExpanderRow *disco_seleccionado_row;
+    GtkWidget *disk_preview;   // barras "ahora / después" dentro del desplegable
     AdwActionRow *particionado_row;
     
     // Widgets de Usuario
@@ -53,12 +67,11 @@ typedef struct _Page7Data {
     
     // Botones de editar - Sistema Local
     GtkButton *edit_teclado_button;
+    GtkButton *edit_teclado_tty_button;
     GtkButton *edit_zona_horaria_button;
     GtkButton *edit_ubicacion_button;
     
     // Botones de editar - Selección de Disco
-    GtkButton *edit_disco_seleccionado_button;
-    GtkButton *edit_firmware_button;
     GtkButton *edit_particionado_button;
     
     // Botones de editar - Usuario
@@ -117,8 +130,6 @@ void on_edit_zona_horaria_button_clicked(GtkButton *button, gpointer user_data);
 void on_edit_ubicacion_button_clicked(GtkButton *button, gpointer user_data);
 
 // Callbacks de los botones de editar - Selección de Disco
-void on_edit_disco_seleccionado_button_clicked(GtkButton *button, gpointer user_data);
-void on_edit_firmware_button_clicked(GtkButton *button, gpointer user_data);
 void on_edit_particionado_button_clicked(GtkButton *button, gpointer user_data);
 
 // Callbacks de los botones de editar - Usuario

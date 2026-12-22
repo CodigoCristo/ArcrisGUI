@@ -10,7 +10,6 @@
 static WindowAppsData *global_apps_data = NULL;
 
 // Constantes
-#define VARIABLES_FILE_PATH "./data/bash/variables.sh"
 
 WindowAppsData* window_apps_new(void)
 {
@@ -39,6 +38,7 @@ void window_apps_init(WindowAppsData *data)
     if (!gtk_builder_add_from_resource(data->builder, "/org/gtk/arcris/window_apps.ui", &error)) {
         LOG_ERROR("Error cargando UI de utilities apps: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
+        g_clear_object(&data->builder);
         return;
     }
 
@@ -75,6 +75,8 @@ void window_apps_cleanup(WindowAppsData *data)
         g_hash_table_destroy(data->selected_apps);
         data->selected_apps = NULL;
     }
+
+    g_clear_pointer(&data->app_checks, g_ptr_array_unref);
 
     if (data->builder) {
         g_object_unref(data->builder);
@@ -128,6 +130,69 @@ void window_apps_hide(WindowAppsData *data)
     LOG_INFO("Ventana de utilities apps ocultada");
 }
 
+/* Actualiza el contador con las casillas marcadas ahora mismo. */
+static void window_apps_update_count(WindowAppsData *data)
+{
+    if (!data || !data->apps_count_label || !data->app_checks) return;
+
+    guint count = 0;
+    for (guint i = 0; i < data->app_checks->len; i++)
+        if (gtk_check_button_get_active(g_ptr_array_index(data->app_checks, i)))
+            count++;
+
+    gchar *text = count == 1 ? g_strdup(i18n_t("1 app elegida"))
+                             : g_strdup_printf(i18n_t("%u apps elegidas"), count);
+    gtk_label_set_text(data->apps_count_label, text);
+    g_free(text);
+
+    // Sin nada marcado no hay nada que limpiar
+    if (data->clear_selection_button)
+        gtk_widget_set_sensitive(GTK_WIDGET(data->clear_selection_button), count > 0);
+}
+
+/* Desmarca todas las casillas. Como el resto de cambios de la ventana, no se
+ * guarda hasta pulsar Guardar. */
+static void on_clear_selection_clicked(GtkButton *button, gpointer user_data)
+{
+    WindowAppsData *data = user_data;
+    if (!data || !data->app_checks) return;
+
+    for (guint i = 0; i < data->app_checks->len; i++)
+        gtk_check_button_set_active(g_ptr_array_index(data->app_checks, i), FALSE);
+}
+
+static void on_app_check_toggled(GtkCheckButton *check, gpointer user_data)
+{
+    window_apps_update_count(user_data);
+}
+
+/* Localiza todas las casillas de la ventana y las vigila para el contador. */
+static void window_apps_setup_count(WindowAppsData *data)
+{
+    static gboolean css_installed = FALSE;
+    if (!css_installed) {
+        css_installed = TRUE;
+        GtkCssProvider *provider = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(provider,
+            ".apps-count-pill { padding: 4px 12px; border-radius: 999px;"
+            "  background-color: alpha(currentColor, 0.1); font-weight: bold; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+            GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(provider);
+    }
+
+    data->app_checks = g_ptr_array_new();
+    GSList *objects = gtk_builder_get_objects(data->builder);
+    for (GSList *l = objects; l != NULL; l = l->next) {
+        if (!GTK_IS_CHECK_BUTTON(l->data)) continue;
+        g_ptr_array_add(data->app_checks, l->data);
+        g_signal_connect(l->data, "toggled", G_CALLBACK(on_app_check_toggled), data);
+    }
+    g_slist_free(objects);
+
+    window_apps_update_count(data);
+}
+
 void window_apps_load_widgets_from_builder(WindowAppsData *data)
 {
     if (!data || !data->builder) return;
@@ -147,6 +212,13 @@ void window_apps_load_widgets_from_builder(WindowAppsData *data)
 
     // Cargar entrada de búsqueda
     data->search_entry = GTK_SEARCH_ENTRY(gtk_builder_get_object(data->builder, "searchApp"));
+    data->packages_title_label = GTK_LABEL(gtk_builder_get_object(data->builder, "packages_title_label"));
+    data->apps_count_label = GTK_LABEL(gtk_builder_get_object(data->builder, "apps_count_label"));
+    data->clear_selection_button = GTK_BUTTON(gtk_builder_get_object(data->builder, "clear_selection_button"));
+    if (data->clear_selection_button)
+        g_signal_connect(data->clear_selection_button, "clicked",
+                         G_CALLBACK(on_clear_selection_clicked), data);
+    window_apps_setup_count(data);
 
     // Cargar expanderes
     data->browsers_expander = ADW_EXPANDER_ROW(gtk_builder_get_object(data->builder, "browsers_expander"));
@@ -229,6 +301,8 @@ void window_apps_connect_info_buttons(WindowAppsData *data)
         {"chromium_info", "https://www.chromium.org/"},
         {"firefox_info", "https://www.mozilla.org/firefox/"},
         {"opera_info", "https://www.opera.com/"},
+        {"vivaldi_info", "https://vivaldi.com/"},
+        {"zen_browser_info", "https://zen-browser.app/"},
 
         // Graphics
         {"gimp_info", "https://www.gimp.org/"},
@@ -308,6 +382,9 @@ void window_apps_connect_info_buttons(WindowAppsData *data)
         {"heroic_info", "https://heroicgameslauncher.com/"},
         {"bottles_info", "https://usebottles.com/"},
         {"proton_ge_info", "https://github.com/GloriousEggroll/proton-ge-custom"},
+        {"protonplus_info", "https://github.com/Vysp3r/ProtonPlus"},
+        {"protonup_qt_info", "https://davidotek.github.io/protonup-qt"},
+        {"faugus_launcher_info", "https://github.com/Faugus/faugus-launcher"},
         {"winetricks_info", "https://github.com/Winetricks/winetricks"},
         {"gamemode_info", "https://github.com/FeralInteractive/gamemode"},
         {"mangohud_info", "https://github.com/flightlessmango/MangoHud"},
@@ -322,7 +399,6 @@ void window_apps_connect_info_buttons(WindowAppsData *data)
         {"zsnes_info", "http://www.zsnes.com/"},
         {"ryujinx_info", "https://ryujinx.org/"},
         {"citron_info", "https://github.com/emuplace/citron"},
-        {"ryujinx_info", "https://ryujinx.app/"},
         {"dolphin_emu_info", "https://dolphin-emu.org/"},
         {"mesen2_info", "https://github.com/SourMesen/Mesen2"},
         {"fceux_info", "http://fceux.com/"},
@@ -338,7 +414,7 @@ void window_apps_connect_info_buttons(WindowAppsData *data)
         {"supertux_info", "https://www.supertux.org/"},
 
         // Others
-        {"octopi_info", "https://tintaescura.com/projects/octopi/"},
+        {"shelly_info", "https://github.com/ignis-fos/shelly"},
         {"pamac_info", "https://gitlab.manjaro.org/applications/pamac"},
         {"gnome_boxes_info", "https://wiki.gnome.org/Apps/Boxes"},
         {"virt_manager_info", "https://www.qemu.org/"},
@@ -351,7 +427,7 @@ void window_apps_connect_info_buttons(WindowAppsData *data)
         {"transmission_info", "https://transmissionbt.com/"},
         {"filezilla_info", "https://filezilla-project.org/"},
         {"putty_info", "https://www.putty.org/"},
-        {"stremio_info", "https://www.stremio.com/"},
+        {"ghostty_info", "https://mitchellh.com/ghostty"},
         {"mission_center_info", "https://missioncenter.io/"},
         {"resources_info", "https://apps.gnome.org/Resources/"},
         {"htop_info", "https://htop.dev/"},
@@ -406,6 +482,8 @@ void window_apps_filter_apps(WindowAppsData *data, const gchar *search_text)
         {"chromium_check", "chromium", "navegador chromium", "browsers_expander"},
         {"firefox_check", "firefox", "navegador firefox mozilla", "browsers_expander"},
         {"opera_check", "opera", "navegador opera", "browsers_expander"},
+        {"vivaldi_check", "vivaldi", "navegador vivaldi personalizable", "browsers_expander"},
+        {"zen_browser_check", "zen-browser-bin", "navegador zen browser firefox privacidad", "browsers_expander"},
 
         // Graphics
         {"gimp_check", "gimp", "editor de imágenes gimp gnu", "graphics_expander"},
@@ -464,8 +542,8 @@ void window_apps_filter_apps(WindowAppsData *data, const gchar *search_text)
         {"sublime_check", "sublime-text-4", "editor sublime text", "developers_expander"},
         {"emacs_check", "emacs", "editor emacs extensible", "developers_expander"},
         {"docker_check", "docker", "contenedores docker", "developers_expander"},
-        {"pycharm_check", "pycharm-community-edition-bin", "ide python pycharm", "developers_expander"},
-        {"intellij_check", "intellij-idea-community-edition-bin", "ide java intellij", "developers_expander"},
+        {"pycharm_check", "pycharm", "ide python pycharm", "developers_expander"},
+        {"intellij_check", "intellij-idea-oss", "ide java intellij", "developers_expander"},
         {"android_studio_check", "android-studio", "ide android studio google", "developers_expander"},
         {"netbeans_check", "netbeans", "ide netbeans apache", "developers_expander"},
 
@@ -485,28 +563,31 @@ void window_apps_filter_apps(WindowAppsData *data, const gchar *search_text)
         {"heroic_check", "heroic-games-launcher-bin", "launcher heroic epic gog", "gamming_expander"},
         {"bottles_check", "bottles", "wine bottles gestor", "gamming_expander"},
         {"proton_ge_check", "proton-ge-custom-bin", "proton ge custom compatibilidad", "gamming_expander"},
+        {"protonplus_check", "protonplus", "gestor herramientas compatibilidad proton wine", "gamming_expander"},
+        {"protonup_qt_check", "protonup-qt", "gestor proton ge wine ge interfaz qt", "gamming_expander"},
+        {"faugus_launcher_check", "faugus-launcher", "launcher juegos windows umu", "gamming_expander"},
         {"winetricks_check", "winetricks", "wine bibliotecas helper", "gamming_expander"},
         {"gamemode_check", "gamemode", "optimización rendimiento juegos", "gamming_expander"},
         {"mangohud_check", "mangohud", "overlay información sistema juegos", "gamming_expander"},
         {"gnome_games_check", "gnome-games", "juegos gnome colección", "gamming_expander"},
         {"retroarch_check", "retroarch", "emulador frontend retro", "gamming_expander"},
         {"ppsspp_check", "ppsspp", "emulador playstation portable psp", "gamming_expander"},
-        {"duckstation_check", "duckstation", "emulador playstation 1 ps1", "gamming_expander"},
-        {"pcsx2_check", "pcsx2", "emulador playstation 2 ps2", "gamming_expander"},
-        {"rpcs3_check", "rpcs3", "emulador playstation 3 ps3", "gamming_expander"},
-        {"shadps4_check", "shadps4", "emulador playstation 4 ps4", "gamming_expander"},
+        {"duckstation_check", "duckstation-qt-bin", "emulador playstation 1 ps1", "gamming_expander"},
+        {"pcsx2_check", "pcsx2-latest-bin", "emulador playstation 2 ps2", "gamming_expander"},
+        {"rpcs3_check", "rpcs3-bin", "emulador playstation 3 ps3", "gamming_expander"},
+        {"shadps4_check", "shadps4-bin", "emulador playstation 4 ps4", "gamming_expander"},
         {"snes9x_gtk_check", "snes9x-gtk", "emulador super nintendo snes", "gamming_expander"},
         {"zsnes_check", "zsnes", "emulador super nintendo clásico", "gamming_expander"},
-        {"citron_check", "citron", "emulador nintendo switch basado yuzu", "gamming_expander"},
+        {"citron_check", "eden-bin", "emulador nintendo switch basado yuzu", "gamming_expander"},
         {"ryujinx_check", "ryujinx", "emulador Switch 1 Emulator", "gamming_expander"},
         {"dolphin_emu_check", "dolphin-emu", "emulador gamecube wii", "gamming_expander"},
         {"mesen2_check", "mesen2-git", "emulador nes snes game boy", "gamming_expander"},
         {"fceux_check", "fceux", "emulador nintendo nes", "gamming_expander"},
-        {"bsnes_qt5_check", "bsnes-qt5", "emulador super nintendo precisión", "gamming_expander"},
+        {"bsnes_qt5_check", "ares-emu", "emulador super nintendo precisión", "gamming_expander"},
         {"mgba_qt_check", "mgba-qt", "emulador game boy advance", "gamming_expander"},
-        {"skyemu_check", "skyemu-git", "emulador game boy advance", "gamming_expander"},
-        {"azahar_check", "azahar", "emulador nintendo ds", "gamming_expander"},
-        {"melonds_check", "melonds", "emulador nintendo ds precisión", "gamming_expander"},
+        {"skyemu_check", "skyemu-bin", "emulador game boy advance", "gamming_expander"},
+        {"azahar_check", "azahar-appimage", "emulador nintendo ds", "gamming_expander"},
+        {"melonds_check", "melonds-bin", "emulador nintendo ds precisión", "gamming_expander"},
         {"mame_check", "mame", "emulador arcade máquinas", "gamming_expander"},
         {"wine_check", "wine", "compatibilidad wine windows", "gamming_expander"},
         {"playonlinux_check", "playonlinux", "wine playonlinux frontend", "gamming_expander"},
@@ -514,7 +595,7 @@ void window_apps_filter_apps(WindowAppsData *data, const gchar *search_text)
         {"supertux_check", "supertux", "juego supertux plataformas", "gamming_expander"},
 
         // Others
-        {"octopi_check", "octopi", "gestor paquetes octopi pacman", "other_expander"},
+        {"shelly_check", "shelly-bin", "terminal shelly hermoso fácil", "other_expander"},
         {"pamac_check", "pamac-aur", "gestor paquetes pamac aur", "other_expander"},
         {"gnome_boxes_check", "gnome-boxes", "virtualización boxes gnome", "other_expander"},
         {"virt_manager_check", "qemu-full", "virtualización virt manager qemu", "other_expander"},
@@ -525,7 +606,7 @@ void window_apps_filter_apps(WindowAppsData *data, const gchar *search_text)
         {"transmission_check", "transmission-gtk", "torrent transmission", "other_expander"},
         {"filezilla_check", "filezilla", "ftp filezilla cliente", "other_expander"},
         {"putty_check", "putty", "ssh putty cliente", "other_expander"},
-        {"stremio_check", "stremio", "multimedia streaming stremio", "other_expander"},
+        {"ghostty_check", "ghostty", "multimedia terminal ghostty gpu", "other_expander"},
         {"mission_center_check", "mission-center", "monitor sistema mission center", "other_expander"},
         {"resources_check", "resources", "monitor sistema resources gnome simple", "other_expander"},
         {"htop_check", "htop", "monitor procesos htop", "other_expander"},
@@ -535,6 +616,8 @@ void window_apps_filter_apps(WindowAppsData *data, const gchar *search_text)
         {"neovim_check", "neovim", "editor neovim vim", "other_expander"},
         {"timeshift_check", "timeshift", "backup timeshift sistema", "other_expander"},
         {"keepassxc_check", "keepassxc", "gestor contraseñas keepassxc", "other_expander"},
+        {"gparted_check", "gparted", "editor particiones gparted discos", "other_expander"},
+        {"gnome_disk_utility_check", "gnome-disk-utility", "discos gnome disk utility particiones", "other_expander"},
 
         {NULL, NULL, NULL, NULL} // Terminador
     };
@@ -634,11 +717,11 @@ void on_info_button_clicked(GtkButton *button, gpointer user_data)
             );
 
             AdwDialog *dialog = adw_alert_dialog_new(
-                "Error al abrir URL",
+                i18n_t("Error al abrir URL"),
                 message
             );
 
-            adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", "Aceptar");
+            adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", i18n_t("Aceptar"));
             adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "ok");
 
             adw_dialog_present(dialog, GTK_WIDGET(data->window));
@@ -670,9 +753,8 @@ gboolean window_apps_load_selected_apps_from_file(WindowAppsData *data)
 
     GError *error = NULL;
     gchar *content = NULL;
-    gsize length;
 
-    if (g_file_get_contents(VARIABLES_FILE_PATH, &content, &length, &error)) {
+    if (vars_read_text(&content)) {
         // Buscar la línea UTILITIES_APPS=
         gchar **lines = g_strsplit(content, "\n", -1);
 
@@ -730,9 +812,8 @@ gboolean window_apps_save_selected_apps_to_file(WindowAppsData *data)
     // Leer archivo variables.sh actual
     GError *error = NULL;
     gchar *content = NULL;
-    gsize length;
 
-    if (!g_file_get_contents(VARIABLES_FILE_PATH, &content, &length, &error)) {
+    if (!vars_read_text(&content)) {
         LOG_ERROR("No se pudo leer variables.sh: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
         return FALSE;
@@ -793,7 +874,7 @@ gboolean window_apps_save_selected_apps_to_file(WindowAppsData *data)
 
     // Guardar archivo actualizado
     vars_trim_trailing_newlines(new_content);
-    gboolean success = g_file_set_contents(VARIABLES_FILE_PATH, new_content->str, -1, &error);
+    gboolean success = vars_write_file(new_content->str, &error);
 
     if (success) {
         LOG_INFO("Utilities apps guardadas como array en variables.sh");
@@ -821,11 +902,12 @@ void window_apps_set_selected_apps(WindowAppsData *data, GHashTable *apps)
 {
     if (!data || !apps) return;
 
-    if (data->selected_apps) {
-        g_hash_table_destroy(data->selected_apps);
-    }
-
+    // Tomar la referencia nueva antes de soltar la antigua: si `apps` es la
+    // misma tabla, destruirla primero dejaba un puntero colgante.
+    GHashTable *old_apps = data->selected_apps;
     data->selected_apps = g_hash_table_ref(apps);
+    if (old_apps)
+        g_hash_table_unref(old_apps);
 }
 
 // Callbacks
@@ -882,6 +964,8 @@ void window_apps_collect_selected_apps_from_checkboxes(WindowAppsData *data)
         {"chromium_check", "chromium"},
         {"firefox_check", "firefox"},
         {"opera_check", "opera"},
+        {"vivaldi_check", "vivaldi"},
+        {"zen_browser_check", "zen-browser-bin"},
 
         // Graphics
         {"gimp_check", "gimp"},
@@ -940,8 +1024,8 @@ void window_apps_collect_selected_apps_from_checkboxes(WindowAppsData *data)
         {"sublime_check", "sublime-text-4"},
         {"emacs_check", "emacs"},
         {"docker_check", "docker"},
-        {"pycharm_check", "pycharm-community-edition-bin"},
-        {"intellij_check", "intellij-idea-community-edition-bin"},
+        {"pycharm_check", "pycharm"},
+        {"intellij_check", "intellij-idea-oss"},
         {"android_studio_check", "android-studio"},
         {"netbeans_check", "netbeans"},
 
@@ -961,28 +1045,31 @@ void window_apps_collect_selected_apps_from_checkboxes(WindowAppsData *data)
         {"heroic_check", "heroic-games-launcher-bin"},
         {"bottles_check", "bottles"},
         {"proton_ge_check", "proton-ge-custom-bin"},
+        {"protonplus_check", "protonplus"},
+        {"protonup_qt_check", "protonup-qt"},
+        {"faugus_launcher_check", "faugus-launcher"},
         {"winetricks_check", "winetricks"},
         {"gamemode_check", "gamemode"},
         {"mangohud_check", "mangohud"},
         {"gnome_games_check", "gnome-games"},
         {"retroarch_check", "retroarch"},
         {"ppsspp_check", "ppsspp"},
-        {"duckstation_check", "duckstation"},
-        {"pcsx2_check", "pcsx2"},
-        {"rpcs3_check", "rpcs3"},
-        {"shadps4_check", "shadps4"},
+        {"duckstation_check", "duckstation-qt-bin"},
+        {"pcsx2_check", "pcsx2-latest-bin"},
+        {"rpcs3_check", "rpcs3-bin"},
+        {"shadps4_check", "shadps4-bin"},
         {"snes9x_gtk_check", "snes9x-gtk"},
         {"zsnes_check", "zsnes"},
-        {"citron_check", "citron"},
+        {"citron_check", "eden-bin"},
         {"ryujinx_check", "ryujinx"},
         {"dolphin_emu_check", "dolphin-emu"},
         {"mesen2_check", "mesen2-git"},
         {"fceux_check", "fceux"},
-        {"bsnes_qt5_check", "bsnes-qt5"},
+        {"bsnes_qt5_check", "ares-emu"},
         {"mgba_qt_check", "mgba-qt"},
-        {"skyemu_check", "skyemu-git"},
-        {"azahar_check", "azahar"},
-        {"melonds_check", "melonds"},
+        {"skyemu_check", "skyemu-bin"},
+        {"azahar_check", "azahar-appimage"},
+        {"melonds_check", "melonds-bin"},
         {"mame_check", "mame"},
         {"wine_check", "wine"},
         {"playonlinux_check", "playonlinux"},
@@ -990,7 +1077,7 @@ void window_apps_collect_selected_apps_from_checkboxes(WindowAppsData *data)
         {"supertux_check", "supertux"},
 
         // Others
-        {"octopi_check", "octopi"},
+        {"shelly_check", "shelly-bin"},
         {"pamac_check", "pamac-aur"},
         {"gnome_boxes_check", "gnome-boxes"},
         {"virt_manager_check", "qemu-full"},
@@ -1003,7 +1090,7 @@ void window_apps_collect_selected_apps_from_checkboxes(WindowAppsData *data)
         {"transmission_check", "transmission-gtk"},
         {"filezilla_check", "filezilla"},
         {"putty_check", "putty"},
-        {"stremio_check", "stremio"},
+        {"ghostty_check", "ghostty"},
         {"mission_center_check", "mission-center"},
         {"resources_check", "resources"},
         {"htop_check", "htop"},
@@ -1054,6 +1141,8 @@ void window_apps_apply_selections_to_checkboxes(WindowAppsData *data)
         {"chromium_check", "chromium"},
         {"firefox_check", "firefox"},
         {"opera_check", "opera"},
+        {"vivaldi_check", "vivaldi"},
+        {"zen_browser_check", "zen-browser-bin"},
 
         // Graphics
         {"gimp_check", "gimp"},
@@ -1112,8 +1201,8 @@ void window_apps_apply_selections_to_checkboxes(WindowAppsData *data)
         {"sublime_check", "sublime-text-4"},
         {"emacs_check", "emacs"},
         {"docker_check", "docker"},
-        {"pycharm_check", "pycharm-community-edition-bin"},
-        {"intellij_check", "intellij-idea-community-edition-bin"},
+        {"pycharm_check", "pycharm"},
+        {"intellij_check", "intellij-idea-oss"},
         {"android_studio_check", "android-studio"},
         {"netbeans_check", "netbeans"},
 
@@ -1133,28 +1222,31 @@ void window_apps_apply_selections_to_checkboxes(WindowAppsData *data)
         {"heroic_check", "heroic-games-launcher-bin"},
         {"bottles_check", "bottles"},
         {"proton_ge_check", "proton-ge-custom-bin"},
+        {"protonplus_check", "protonplus"},
+        {"protonup_qt_check", "protonup-qt"},
+        {"faugus_launcher_check", "faugus-launcher"},
         {"winetricks_check", "winetricks"},
         {"gamemode_check", "gamemode"},
         {"mangohud_check", "mangohud"},
         {"gnome_games_check", "gnome-games"},
         {"retroarch_check", "retroarch"},
         {"ppsspp_check", "ppsspp"},
-        {"duckstation_check", "duckstation"},
-        {"pcsx2_check", "pcsx2"},
-        {"rpcs3_check", "rpcs3"},
-        {"shadps4_check", "shadps4"},
+        {"duckstation_check", "duckstation-qt-bin"},
+        {"pcsx2_check", "pcsx2-latest-bin"},
+        {"rpcs3_check", "rpcs3-bin"},
+        {"shadps4_check", "shadps4-bin"},
         {"snes9x_gtk_check", "snes9x-gtk"},
         {"zsnes_check", "zsnes"},
-        {"citron_check", "citron"},
+        {"citron_check", "eden-bin"},
         {"ryujinx_check", "ryujinx"},
         {"dolphin_emu_check", "dolphin-emu"},
         {"mesen2_check", "mesen2-git"},
         {"fceux_check", "fceux"},
-        {"bsnes_qt5_check", "bsnes-qt5"},
+        {"bsnes_qt5_check", "ares-emu"},
         {"mgba_qt_check", "mgba-qt"},
-        {"skyemu_check", "skyemu-git"},
-        {"azahar_check", "azahar"},
-        {"melonds_check", "melonds"},
+        {"skyemu_check", "skyemu-bin"},
+        {"azahar_check", "azahar-appimage"},
+        {"melonds_check", "melonds-bin"},
         {"mame_check", "mame"},
         {"wine_check", "wine"},
         {"playonlinux_check", "playonlinux"},
@@ -1162,7 +1254,7 @@ void window_apps_apply_selections_to_checkboxes(WindowAppsData *data)
         {"supertux_check", "supertux"},
 
         // Others
-        {"octopi_check", "octopi"},
+        {"shelly_check", "shelly-bin"},
         {"pamac_check", "pamac-aur"},
         {"gnome_boxes_check", "gnome-boxes"},
         {"virt_manager_check", "qemu-full"},
@@ -1175,7 +1267,7 @@ void window_apps_apply_selections_to_checkboxes(WindowAppsData *data)
         {"transmission_check", "transmission-gtk"},
         {"filezilla_check", "filezilla"},
         {"putty_check", "putty"},
-        {"stremio_check", "stremio"},
+        {"ghostty_check", "ghostty"},
         {"mission_center_check", "mission-center"},
         {"resources_check", "resources"},
         {"htop_check", "htop"},
@@ -1247,78 +1339,68 @@ void window_apps_update_language(WindowAppsData *data)
 
     if (data->close_button)
         gtk_button_set_label(data->close_button,
-            i18n_t("Cerrar", "Close", "Закрыть"));
+            i18n_t("Cerrar"));
     if (data->save_button)
         gtk_button_set_label(data->save_button,
-            i18n_t("Guardar", "Save", "Сохранить"));
+            i18n_t("Guardar"));
     if (data->window_title)
         adw_window_title_set_title(data->window_title,
-            i18n_t("Utilidades", "Utilities", "Утилиты"));
-    if (data->packages_group)
-        adw_preferences_group_set_title(data->packages_group,
-            i18n_t("Categorías de Paquetes", "Package Categories", "Категории пакетов"));
+            i18n_t("Utilidades"));
+    if (data->packages_title_label)
+        gtk_label_set_text(data->packages_title_label,
+            i18n_t("Categorías de Paquetes"));
+    {
+        GObject *content = gtk_builder_get_object(data->builder, "clear_selection_content");
+        if (content)
+            adw_button_content_set_label(ADW_BUTTON_CONTENT(content), i18n_t("Limpiar selección"));
+    }
+    window_apps_update_count(data);
     if (data->search_entry)
         gtk_search_entry_set_placeholder_text(data->search_entry,
-            i18n_t("Busca tu aplicación", "Search your application", "Поиск приложения"));
+            i18n_t("Busca tu aplicación"));
 
     // Expanders - títulos y subtítulos de categorías
     if (data->graphics_expander) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->graphics_expander),
-            i18n_t("Gráficos", "Graphics", "Графика"));
+            i18n_t("Gráficos"));
         adw_expander_row_set_subtitle(data->graphics_expander,
-            i18n_t("Herramientas de diseño y edición",
-                   "Design and editing tools",
-                   "Инструменты дизайна и редактирования"));
+            i18n_t("Herramientas de diseño y edición"));
     }
     if (data->video_expander) {
         adw_expander_row_set_subtitle(data->video_expander,
-            i18n_t("Reproductores, editores, transcodificadores y grabadores de video",
-                   "Video players, editors, transcoders and recorders",
-                   "Видеоплееры, редакторы, перекодировщики и рекордеры"));
+            i18n_t("Reproductores, editores, transcodificadores y grabadores de video"));
     }
     if (data->audio_expander) {
         adw_expander_row_set_subtitle(data->audio_expander,
-            i18n_t("Editores y reproductores de Audio",
-                   "Audio editors and players",
-                   "Аудиоредакторы и плееры"));
+            i18n_t("Editores y reproductores de Audio"));
     }
     if (data->mail_expander) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->mail_expander),
-            i18n_t("Comunicaciones", "Communications", "Коммуникации"));
+            i18n_t("Comunicaciones"));
         adw_expander_row_set_subtitle(data->mail_expander,
-            i18n_t("Clientes de correo electrónico y Chat",
-                   "Email clients and Chat",
-                   "Почтовые клиенты и чат"));
+            i18n_t("Clientes de correo electrónico y Chat"));
     }
     if (data->developers_expander) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->developers_expander),
-            i18n_t("Desarrollo", "Development", "Разработка"));
+            i18n_t("Desarrollo"));
         adw_expander_row_set_subtitle(data->developers_expander,
-            i18n_t("IDE's y Herramientas para developers",
-                   "IDEs and developer tools",
-                   "IDE и инструменты разработчика"));
+            i18n_t("IDE's y Herramientas para developers"));
     }
     if (data->office_expander) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->office_expander),
-            i18n_t("Ofimática", "Office", "Офис"));
+            i18n_t("Ofimática"));
         adw_expander_row_set_subtitle(data->office_expander,
-            i18n_t("Productividad y documentos",
-                   "Productivity and documents",
-                   "Производительность и документы"));
+            i18n_t("Productividad y documentos"));
     }
     if (data->gamming_expander) {
         adw_expander_row_set_subtitle(data->gamming_expander,
-            i18n_t("Plataformas, emuladores, herramientas y juegos",
-                   "Platforms, emulators, tools and games",
-                   "Платформы, эмуляторы, инструменты и игры"));
+            i18n_t("Plataformas, emuladores, herramientas y juegos"));
     }
     if (data->other_expander) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->other_expander),
-            i18n_t("Otros", "Others", "Прочее"));
+            i18n_t("Otros"));
         adw_expander_row_set_subtitle(data->other_expander,
-            i18n_t("Aplicaciones diversas",
-                   "Miscellaneous applications",
-                   "Разные приложения"));
+            i18n_t("Aplicaciones diversas"));
     }
 
     // --- Subtítulos de filas individuales ---
@@ -1344,6 +1426,14 @@ void window_apps_update_language(WindowAppsData *data)
         "Navegador web con VPN gratuita, bloqueador de anuncios y herramientas de productividad",
         "Web browser with free VPN, ad blocker and productivity tools",
         "Браузер с бесплатным VPN, блокировщиком рекламы и инструментами продуктивности");
+    set_row_subtitle(data, "vivaldi_check",
+        "Navegador web altamente personalizable con herramientas integradas de productividad",
+        "Highly customizable web browser with built-in productivity tools",
+        "Высоко настраиваемый браузер со встроенными инструментами продуктивности");
+    set_row_subtitle(data, "zen_browser_check",
+        "Navegador web basado en Firefox enfocado en privacidad y productividad",
+        "Firefox-based web browser focused on privacy and productivity",
+        "Браузер на основе Firefox, ориентированный на приватность и продуктивность");
 
     // Graphics
     set_row_subtitle(data, "gimp_check",
@@ -1634,6 +1724,18 @@ void window_apps_update_language(WindowAppsData *data)
         "Versión personalizada de Proton con parches adicionales para mejor compatibilidad",
         "Custom Proton version with additional patches for better compatibility",
         "Кастомная версия Proton с дополнительными патчами для совместимости");
+    set_row_subtitle(data, "protonplus_check",
+        "Gestor moderno de herramientas de compatibilidad Proton, Wine, DXVK y VKD3D",
+        "Modern manager for Proton, Wine, DXVK and VKD3D compatibility tools",
+        "Современный менеджер инструментов совместимости Proton, Wine, DXVK и VKD3D");
+    set_row_subtitle(data, "protonup_qt_check",
+        "Interfaz gráfica para instalar y gestionar GE-Proton y Wine-GE",
+        "Graphical interface to install and manage GE-Proton and Wine-GE",
+        "Графический интерфейс для установки и управления GE-Proton и Wine-GE");
+    set_row_subtitle(data, "faugus_launcher_check",
+        "Aplicación simple y ligera para ejecutar juegos de Windows usando UMU-Launcher",
+        "Simple and lightweight app for running Windows games using UMU-Launcher",
+        "Простое и лёгкое приложение для запуска Windows-игр с помощью UMU-Launcher");
     set_row_subtitle(data, "winetricks_check",
         "Script helper para instalar bibliotecas necesarias en Wine",
         "Helper script to install libraries needed in Wine",
@@ -1728,12 +1830,12 @@ void window_apps_update_language(WindowAppsData *data)
         "Эмулятор аркадных автоматов и ретро-компьютеров");
 
     // Others
-    set_row_subtitle(data, "octopi_check",
-        "Frontend gráfico para pacman con notificaciones",
-        "Graphical frontend for pacman with notifications",
-        "Графический интерфейс для pacman с уведомлениями");
+    set_row_subtitle(data, "shelly_check",
+        "Terminal Shelly - un terminal hermoso y fácil de usar",
+        "Shelly Terminal - a beautiful and easy to use terminal emulator",
+        "Shelly Terminal — красивый и простой в использовании эмулятор терминала");
     set_row_subtitle(data, "pamac_check",
-        "Gestor de paquetes gráfico para Arch Linux con soporte AUR",
+        "Gestor de paquetes gráfico para Arch Linux con soporte AUR (Compilará)",
         "Graphical package manager for Arch Linux with AUR support",
         "Графический менеджер пакетов Arch Linux с поддержкой AUR");
     set_row_subtitle(data, "gnome_boxes_check",
@@ -1780,10 +1882,10 @@ void window_apps_update_language(WindowAppsData *data)
         "Cliente SSH, Telnet y rlogin",
         "SSH, Telnet and rlogin client",
         "Клиент SSH, Telnet и rlogin");
-    set_row_subtitle(data, "stremio_check",
-        "Centro multimedia moderno para video streaming",
-        "Modern media center for video streaming",
-        "Современный медиацентр для потокового видео");
+    set_row_subtitle(data, "ghostty_check",
+        "Emulador de terminal multiplataforma acelerado por GPU",
+        "Cross-platform, GPU-accelerated terminal emulator",
+        "Кроссплатформенный эмулятор терминала с ускорением GPU");
     set_row_subtitle(data, "mission_center_check",
         "Monitor del sistema nativo para GNOME",
         "Native system monitor for GNOME",

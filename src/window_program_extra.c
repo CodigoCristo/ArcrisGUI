@@ -10,7 +10,6 @@
 static WindowProgramExtraData *global_program_extra_data = NULL;
 
 // Constantes
-#define VARIABLES_FILE_PATH "./data/bash/variables.sh"
 
 WindowProgramExtraData* window_program_extra_new(void)
 {
@@ -39,6 +38,7 @@ void window_program_extra_init(WindowProgramExtraData *data)
     if (!gtk_builder_add_from_resource(data->builder, "/org/gtk/arcris/window_program_extra.ui", &error)) {
         LOG_ERROR("Error cargando UI de programas extra: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
+        g_clear_object(&data->builder);
         return;
     }
     
@@ -212,9 +212,8 @@ gboolean window_program_extra_load_programs_from_file(WindowProgramExtraData *da
     
     GError *error = NULL;
     gchar *content = NULL;
-    gsize length;
     
-    if (g_file_get_contents(VARIABLES_FILE_PATH, &content, &length, &error)) {
+    if (vars_read_text(&content)) {
         // Buscar la línea EXTRA_PROGRAMS=
         gchar **lines = g_strsplit(content, "\n", -1);
         gchar *programs_text = NULL;
@@ -241,8 +240,11 @@ gboolean window_program_extra_load_programs_from_file(WindowProgramExtraData *da
                             program++;
                         }
                         if (strlen(program) > 0) {
+                            // Deshacer el escapado de bash aplicado al guardar
+                            gchar *plain = vars_unescape_value(program);
                             if (text->len > 0) g_string_append(text, " ");
-                            g_string_append(text, program);
+                            g_string_append(text, plain);
+                            g_free(plain);
                         }
                     }
                     
@@ -291,9 +293,8 @@ gboolean window_program_extra_save_programs_to_file(WindowProgramExtraData *data
     // Leer archivo variables.sh actual
     GError *error = NULL;
     gchar *content = NULL;
-    gsize length;
     
-    if (!g_file_get_contents(VARIABLES_FILE_PATH, &content, &length, &error)) {
+    if (!vars_read_text(&content)) {
         LOG_ERROR("No se pudo leer variables.sh: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
         if (text) g_free(text);
@@ -314,7 +315,11 @@ gboolean window_program_extra_save_programs_to_file(WindowProgramExtraData *data
             gchar *word = g_strstrip(words[i]);
             if (strlen(word) > 0) {
                 if (i > 0) g_string_append(array_content, " ");
-                g_string_append_printf(array_content, "\"%s\"", word);
+                // Escapar para bash: el texto lo escribe el usuario y el
+                // archivo se carga con "source".
+                gchar *escaped_word = vars_escape_value(word);
+                g_string_append_printf(array_content, "\"%s\"", escaped_word);
+                g_free(escaped_word);
             }
         }
         
@@ -373,7 +378,7 @@ gboolean window_program_extra_save_programs_to_file(WindowProgramExtraData *data
     
     // Guardar archivo actualizado
     vars_trim_trailing_newlines(new_content);
-    gboolean success = g_file_set_contents(VARIABLES_FILE_PATH, new_content->str, -1, &error);
+    gboolean success = vars_write_file(new_content->str, &error);
     
     if (success) {
         if (data->programs_text) g_free(data->programs_text);
@@ -518,17 +523,17 @@ void window_program_extra_update_language(WindowProgramExtraData *data)
 
     if (data->close_button)
         gtk_button_set_label(data->close_button,
-            i18n_t("Cerrar", "Close", "Закрыть"));
+            i18n_t("Cerrar"));
     if (data->save_button)
         gtk_button_set_label(data->save_button,
-            i18n_t("Guardar", "Save", "Сохранить"));
+            i18n_t("Guardar"));
     if (data->window_title)
         adw_window_title_set_title(data->window_title,
-            i18n_t("Programas Extras", "Extra Programs", "Дополнительные программы"));
+            i18n_t("Programas Extras"));
     if (data->title_label)
         gtk_label_set_text(data->title_label,
-            i18n_t("Agrega tus programas aquí", "Add your programs here", "Добавьте ваши программы здесь"));
+            i18n_t("Agrega tus programas aquí"));
     if (data->subtitle_label)
         gtk_label_set_text(data->subtitle_label,
-            i18n_t("Sea en lista o con espacios:", "As a list or space-separated:", "Списком или через пробел:"));
+            i18n_t("Sea en lista o con espacios:"));
 }

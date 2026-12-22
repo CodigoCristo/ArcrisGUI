@@ -8,6 +8,10 @@
   [![Google Drive](https://img.shields.io/badge/Google%20Drive-4285F4?style=for-the-badge&logo=googledrive&logoColor=white)](https://drive.google.com/drive/folders/1Jcgjpbpem3Gir171_45vvCmgg39p7mIs)
   [![SourceForge](https://img.shields.io/badge/SourceForge-FF6600?style=for-the-badge&logo=sourceforge&logoColor=white)](https://sourceforge.net/projects/arcrisgui/files/ISO/)
 
+[https://drive.google.com/drive/folders/1Jcgjpbpem3Gir171_45vvCmgg39p7mIs](https://drive.google.com/drive/folders/1Jcgjpbpem3Gir171_45vvCmgg39p7mIs)
+
+[https://sourceforge.net/projects/arcrisgui/](https://sourceforge.net/projects/arcrisgui/)
+
   **Instalador moderno de Arch Linux con interfaz gráfica**
 
   [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
@@ -65,7 +69,7 @@ sudo pacman -S --needed git wget curl rsync
 - **Disco/Sistema**: `udisks2`, `networkmanager`
 - **Requerida**: `tecla`
 
-## 🚀 Instalación y Uso
+## 🚀 Instalación y Uso dentro de un LiveCD basado en Arch Linux
 
 ### 1. Clonar el Repositorio
 
@@ -92,19 +96,6 @@ ninja -C builddir
 
 # O usar el script de desarrollo
 ./dev.sh run
-```
-
-### 4. Instalación en el Sistema (Opcional)
-
-```bash
-# Instalar en el sistema
-sudo ninja -C builddir install
-
-# Actualizar cache de iconos
-sudo gtk-update-icon-cache -f -t /usr/share/icons/hicolor/
-
-# Actualizar base de datos de aplicaciones
-sudo update-desktop-database /usr/share/applications/
 ```
 
 ## 🎯 Guía de Uso

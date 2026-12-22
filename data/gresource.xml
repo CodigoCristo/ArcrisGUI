@@ -13,8 +13,10 @@
     <file alias="page9.ui" compressed="true">page9.ui</file>
     <file alias="page10.ui" compressed="true">page10.ui</file>
     <file alias="window_kernel.ui" compressed="true">window_kernel.ui</file>
-    <file alias="window_partition.ui" compressed="true">window_partition.ui</file>
+    <file alias="partition_editor.ui" compressed="true">partition_editor.ui</file>
+    <file alias="partition_editor.css" compressed="true">partition_editor.css</file>
     <file alias="window_hardware.ui" compressed="true">window_hardware.ui</file>
+    <file alias="window_extras.ui" compressed="true">window_extras.ui</file>
     <file alias="window_system.ui" compressed="true">window_system.ui</file>
     <file alias="window_program_extra.ui" compressed="true">window_program_extra.ui</file>
     <file alias="window_apps.ui" compressed="true">window_apps.ui</file>
@@ -46,6 +48,7 @@
     <file alias="PANTHEON.png">img/DE/PANTHEON.png</file>
 
     <file alias="DWL.png">img/WM/DWL.png</file>
+    <file alias="MANGO.png">img/WM/MANGO.png</file>
     <file alias="I3WM.png">img/WM/I3WM.png</file>
     <file alias="AWESOME.png">img/WM/AWESOME.png</file>
     <file alias="BSPWM.png">img/WM/BSPWM.png</file>

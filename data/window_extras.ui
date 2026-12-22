@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="AdwApplicationWindow" id="ExtrasWindow">
+    <property name="title">Extras</property>
+    <property name="default-width">650</property>
+    <property name="default-height">540</property>
+    <property name="modal">true</property>
+    <property name="resizable">false</property>
+    <property name="deletable">false</property>
+    <property name="hide-on-close">true</property>
+
+    <child>
+      <object class="AdwToolbarView">
+        <child type="top">
+          <object class="AdwHeaderBar">
+            <property name="title-widget">
+              <object class="AdwWindowTitle" id="extras_window_title">
+                <property name="title">Extras</property>
+              </object>
+            </property>
+            <child type="start">
+              <object class="GtkButton" id="close_button">
+                <property name="label">Cerrar</property>
+                <property name="valign">center</property>
+              </object>
+            </child>
+            <child type="end">
+              <object class="GtkButton" id="save_button">
+                <property name="label">Guardar</property>
+                <property name="valign">center</property>
+                <style>
+                  <class name="suggested-action"/>
+                </style>
+              </object>
+            </child>
+          </object>
+        </child>
+
+        <property name="content">
+          <object class="GtkScrolledWindow">
+            <property name="hscrollbar-policy">never</property>
+            <child>
+              <object class="AdwClamp">
+                <property name="maximum-size">480</property>
+                <property name="tightening-threshold">500</property>
+                <property name="margin-top">24</property>
+                <property name="margin-bottom">24</property>
+                <property name="margin-start">12</property>
+                <property name="margin-end">12</property>
+                <child>
+                  <object class="GtkBox">
+                    <property name="orientation">vertical</property>
+                    <property name="spacing">24</property>
+
+                    <!-- Bootloader y gestor de inicio: las opciones de cada
+                         desplegable se crean en window_extras.c -->
+                    <child>
+                      <object class="AdwPreferencesGroup" id="boot_group">
+                        <child>
+                          <object class="AdwExpanderRow" id="bootloader_expander">
+                            <property name="title">Bootloader</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwExpanderRow" id="shell_expander">
+                            <property name="title">Shell del sistema</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwExpanderRow" id="dm_expander">
+                            <property name="title">Gestor de inicio</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                    <!-- Herramientas -->
+                    <child>
+                      <object class="AdwPreferencesGroup" id="tools_group">
+                        <property name="title">Herramientas</property>
+                        <child>
+                          <object class="AdwSwitchRow" id="yay_switch">
+                            <property name="title">yay</property>
+                            <property name="subtitle">Ayudante de AUR escrito en Go</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwSwitchRow" id="paru_switch">
+                            <property name="title">paru</property>
+                            <property name="subtitle">Ayudante de AUR escrito en Rust</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="AdwSwitchRow" id="flatpak_switch">
+                            <property name="title">Flatpak</property>
+                            <property name="subtitle">Instala Flatpak y agrega Flathub (sin aplicaciones)</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </property>
+      </object>
+    </child>
+  </object>
+</interface>

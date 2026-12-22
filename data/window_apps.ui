@@ -43,6 +43,75 @@
 
 
 
+            <!-- Barra fija: título, contador de apps elegidas y buscador.
+                 Queda fuera del área con desplazamiento, así que no se mueve. -->
+            <child>
+              <object class="AdwClamp">
+                <property name="maximum-size">1000</property>
+                <property name="tightening-threshold">600</property>
+                <property name="child">
+                  <object class="GtkBox">
+                    <property name="spacing">12</property>
+                    <property name="margin-top">12</property>
+                    <property name="margin-bottom">10</property>
+                    <property name="margin-start">22</property>
+                    <property name="margin-end">22</property>
+                    <child>
+                      <object class="GtkLabel" id="packages_title_label">
+                        <property name="label">Categorías de Paquetes</property>
+                        <property name="xalign">0</property>
+                        <style>
+                          <class name="heading"/>
+                        </style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkBox" id="apps_count_box">
+                        <property name="spacing">6</property>
+                        <property name="valign">center</property>
+                        <style>
+                          <class name="apps-count-pill"/>
+                        </style>
+                        <child>
+                          <object class="GtkImage">
+                            <property name="icon-name">view-app-grid-symbolic</property>
+                          </object>
+                        </child>
+                        <child>
+                          <object class="GtkLabel" id="apps_count_label">
+                            <property name="label">0 apps elegidas</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="clear_selection_button">
+                        <property name="valign">center</property>
+                        <property name="sensitive">false</property>
+                        <property name="child">
+                          <object class="AdwButtonContent" id="clear_selection_content">
+                            <property name="icon-name">edit-clear-all-symbolic</property>
+                            <property name="label">Limpiar selección</property>
+                          </object>
+                        </property>
+                        <style>
+                          <class name="flat"/>
+                        </style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkSearchEntry" id="searchApp">
+                        <property name="hexpand">true</property>
+                        <property name="halign">end</property>
+                        <property name="width-request">260</property>
+                        <property name="placeholder-text">Busca tu aplicación</property>
+                      </object>
+                    </child>
+                  </object>
+                </property>
+              </object>
+            </child>
+
             <!-- Main Content -->
             <child>
               <object class="GtkScrolledWindow">
@@ -56,7 +125,7 @@
                       <object class="GtkBox">
                         <property name="orientation">vertical</property>
                         <property name="spacing">8</property>
-                        <property name="margin-top">12</property>
+                        <property name="margin-top">2</property>
                         <property name="margin-bottom">12</property>
                         <property name="margin-start">12</property>
                         <property name="margin-end">12</property>
@@ -64,13 +133,6 @@
                         <!-- Categories Group -->
                         <child>
                           <object class="AdwPreferencesGroup" id="packages_group">
-                            <property name="title">Categorías de Paquetes</property>
-                            <property name="header-suffix">
-                              <object class="GtkSearchEntry" id="searchApp">
-                                <property name="margin-bottom">10</property>
-                                <property name="placeholder-text">Busca tu aplicación</property>
-                               </object>
-                            </property>
 
 
                             <!-- Browsers Category -->
@@ -175,6 +237,46 @@
                                         <property name="icon-name">dialog-information-symbolic</property>
                                         <property name="has-frame">false</property>
                                         <property name="tooltip-text">https://www.opera.com/</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+
+                                <!-- Vivaldi -->
+                                <child>
+                                  <object class="AdwActionRow">
+                                    <property name="title">vivaldi</property>
+                                    <property name="subtitle">Navegador web altamente personalizable con herramientas integradas de productividad</property>
+                                    <child type="prefix">
+                                      <object class="GtkCheckButton" id="vivaldi_check">
+                                        <property name="active">false</property>
+                                      </object>
+                                    </child>
+                                    <child type="suffix">
+                                      <object class="GtkButton" id="vivaldi_info">
+                                        <property name="icon-name">dialog-information-symbolic</property>
+                                        <property name="has-frame">false</property>
+                                        <property name="tooltip-text">https://vivaldi.com/</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+
+                                <!-- Zen Browser -->
+                                <child>
+                                  <object class="AdwActionRow">
+                                    <property name="title">zen-browser-bin</property>
+                                    <property name="subtitle">Navegador web basado en Firefox enfocado en privacidad y productividad</property>
+                                    <child type="prefix">
+                                      <object class="GtkCheckButton" id="zen_browser_check">
+                                        <property name="active">false</property>
+                                      </object>
+                                    </child>
+                                    <child type="suffix">
+                                      <object class="GtkButton" id="zen_browser_info">
+                                        <property name="icon-name">dialog-information-symbolic</property>
+                                        <property name="has-frame">false</property>
+                                        <property name="tooltip-text">https://zen-browser.app/</property>
                                       </object>
                                     </child>
                                   </object>
@@ -1199,7 +1301,7 @@
                                                 <!-- PyCharm -->
                                                 <child>
                                                   <object class="AdwActionRow">
-                                                    <property name="title">pycharm-community-edition</property>
+                                                    <property name="title">pycharm</property>
                                                     <property name="subtitle">IDE para desarrollo en Python por JetBrains</property>
                                                     <child type="prefix">
                                                       <object class="GtkCheckButton" id="pycharm_check">
@@ -1219,7 +1321,7 @@
                                                 <!-- IntelliJ IDEA -->
                                                 <child>
                                                   <object class="AdwActionRow">
-                                                    <property name="title">intellij-idea-community-edition</property>
+                                                    <property name="title">intellij-idea-oss</property>
                                                     <property name="subtitle">IDE para desarrollo en Java por JetBrains</property>
                                                     <child type="prefix">
                                                       <object class="GtkCheckButton" id="intellij_check">
@@ -1637,6 +1739,66 @@
                                   </object>
                                 </child>
 
+                                <!-- ProtonPlus -->
+                                <child>
+                                  <object class="AdwActionRow">
+                                    <property name="title">protonplus</property>
+                                    <property name="subtitle">Gestor moderno de herramientas de compatibilidad Proton, Wine, DXVK y VKD3D</property>
+                                    <child type="prefix">
+                                      <object class="GtkCheckButton" id="protonplus_check">
+                                        <property name="active">false</property>
+                                      </object>
+                                    </child>
+                                    <child type="suffix">
+                                      <object class="GtkButton" id="protonplus_info">
+                                        <property name="icon-name">dialog-information-symbolic</property>
+                                        <property name="has-frame">false</property>
+                                        <property name="tooltip-text">https://github.com/Vysp3r/ProtonPlus</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+
+                                <!-- ProtonUp-Qt -->
+                                <child>
+                                  <object class="AdwActionRow">
+                                    <property name="title">protonup-qt</property>
+                                    <property name="subtitle">Interfaz gráfica para instalar y gestionar GE-Proton y Wine-GE</property>
+                                    <child type="prefix">
+                                      <object class="GtkCheckButton" id="protonup_qt_check">
+                                        <property name="active">false</property>
+                                      </object>
+                                    </child>
+                                    <child type="suffix">
+                                      <object class="GtkButton" id="protonup_qt_info">
+                                        <property name="icon-name">dialog-information-symbolic</property>
+                                        <property name="has-frame">false</property>
+                                        <property name="tooltip-text">https://davidotek.github.io/protonup-qt</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+
+                                <!-- Faugus Launcher -->
+                                <child>
+                                  <object class="AdwActionRow">
+                                    <property name="title">faugus-launcher</property>
+                                    <property name="subtitle">Aplicación simple y ligera para ejecutar juegos de Windows usando UMU-Launcher</property>
+                                    <child type="prefix">
+                                      <object class="GtkCheckButton" id="faugus_launcher_check">
+                                        <property name="active">false</property>
+                                      </object>
+                                    </child>
+                                    <child type="suffix">
+                                      <object class="GtkButton" id="faugus_launcher_info">
+                                        <property name="icon-name">dialog-information-symbolic</property>
+                                        <property name="has-frame">false</property>
+                                        <property name="tooltip-text">https://github.com/Faugus/faugus-launcher</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+
                                 <!-- Winetricks -->
                                 <child>
                                   <object class="AdwActionRow">
@@ -1766,7 +1928,7 @@
                                 <!-- DuckStation -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">duckstation</property>
+                                    <property name="title">duckstation-qt-bin</property>
                                     <property name="subtitle">Emulador de PlayStation 1 con precisión y mejoras gráficas</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="duckstation_check">
@@ -1786,7 +1948,7 @@
                                 <!-- PCSX2 -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">pcsx2</property>
+                                    <property name="title">pcsx2-latest-bin</property>
                                     <property name="subtitle">Emulador de PlayStation 2 de código abierto</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="pcsx2_check">
@@ -1806,7 +1968,7 @@
                                 <!-- RPCS3 -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">rpcs3</property>
+                                    <property name="title">rpcs3-bin</property>
                                     <property name="subtitle">Emulador experimental de PlayStation 3 de código abierto</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="rpcs3_check">
@@ -1826,7 +1988,7 @@
                                 <!-- shadPS4 -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">shadps4</property>
+                                    <property name="title">shadps4-bin</property>
                                     <property name="subtitle">Emulador experimental de PlayStation 4 en desarrollo</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="shadps4_check">
@@ -1886,7 +2048,7 @@
                                 <!-- citron -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">citron</property>
+                                    <property name="title">eden-bin</property>
                                     <property name="subtitle">Emulador de Nintendo Switch basado en yuzu</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="citron_check">
@@ -1986,7 +2148,7 @@
                                 <!-- bsnes-qt5 -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">bsnes-qt5</property>
+                                    <property name="title">ares-emu</property>
                                     <property name="subtitle">Emulador de Super Nintendo con alta precisión</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="bsnes_qt5_check">
@@ -2026,7 +2188,7 @@
                                 <!-- SkyEmu -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">skyemu-git</property>
+                                    <property name="title">skyemu-bin</property>
                                     <property name="subtitle">Emulador de Game Boy Advance con funciones avanzadas</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="skyemu_check">
@@ -2046,7 +2208,7 @@
                                 <!-- Azahar -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">azahar</property>
+                                    <property name="title">azahar-appimage</property>
                                     <property name="subtitle">Emulador de Nintendo DS desarrollado en Rust</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="azahar_check">
@@ -2066,7 +2228,7 @@
                                 <!-- melonDS -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">melonds</property>
+                                    <property name="title">melonds-bin</property>
                                     <property name="subtitle">Emulador de Nintendo DS con alta precisión</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="melonds_check">
@@ -2112,21 +2274,21 @@
                                 <property name="subtitle">Aplicaciones diversas</property>
                                 <property name="icon-name">preferences-other-symbolic</property>
 
-                                <!-- Octopi -->
+                                <!-- Shelly -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">octopi</property>
-                                    <property name="subtitle">Frontend gráfico para pacman con notificaciones</property>
+                                    <property name="title">shelly-bin</property>
+                                    <property name="subtitle">Terminal Shelly - un terminal hermoso y fácil de usar</property>
                                     <child type="prefix">
-                                      <object class="GtkCheckButton" id="octopi_check">
+                                      <object class="GtkCheckButton" id="shelly_check">
                                         <property name="active">false</property>
                                       </object>
                                     </child>
                                     <child type="suffix">
-                                      <object class="GtkButton" id="octopi_info">
+                                      <object class="GtkButton" id="shelly_info">
                                         <property name="icon-name">dialog-information-symbolic</property>
                                         <property name="has-frame">false</property>
-                                        <property name="tooltip-text">https://tintaescura.com/projects/octopi/</property>
+                                        <property name="tooltip-text">https://github.com/ignis-fos/shelly</property>
                                       </object>
                                     </child>
                                   </object>
@@ -2136,7 +2298,7 @@
                                 <child>
                                   <object class="AdwActionRow">
                                     <property name="title">pamac-aur</property>
-                                    <property name="subtitle">Gestor de paquetes gráfico para Arch Linux con soporte AUR</property>
+                                    <property name="subtitle">Gestor de paquetes gráfico para Arch Linux con soporte AUR (Compilará)</property>
                                     <child type="prefix">
                                       <object class="GtkCheckButton" id="pamac_check">
                                         <property name="active">false</property>
@@ -2372,21 +2534,21 @@
                                   </object>
                                 </child>
 
-                                <!-- Stremio -->
+                                <!-- Ghostty -->
                                 <child>
                                   <object class="AdwActionRow">
-                                    <property name="title">stremio</property>
-                                    <property name="subtitle">Centro multimedia moderno para video streaming</property>
+                                    <property name="title">ghostty</property>
+                                    <property name="subtitle">Emulador de terminal multiplataforma acelerado por GPU</property>
                                     <child type="prefix">
-                                      <object class="GtkCheckButton" id="stremio_check">
+                                      <object class="GtkCheckButton" id="ghostty_check">
                                         <property name="active">false</property>
                                       </object>
                                     </child>
                                     <child type="suffix">
-                                      <object class="GtkButton" id="stremio_info">
+                                      <object class="GtkButton" id="ghostty_info">
                                         <property name="icon-name">dialog-information-symbolic</property>
                                         <property name="has-frame">false</property>
-                                        <property name="tooltip-text">https://www.stremio.com/</property>
+                                        <property name="tooltip-text">https://mitchellh.com/ghostty</property>
                                       </object>
                                     </child>
                                   </object>

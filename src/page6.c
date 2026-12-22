@@ -3,12 +3,15 @@
 #include "i18n.h"
 #include "window_kernel.h"
 #include "window_hardware.h"
+#include "window_extras.h"
 #include "window_system.h"
 #include "window_program_extra.h"
 #include "window_apps.h"
 #include "window_repos.h"
 #include "config.h"
 #include <stdio.h>
+
+static void on_page6_extras_button_clicked(GtkButton *button, gpointer user_data);
 
 // Variable global para datos de la página 6
 static Page6Data *g_page6_data = NULL;
@@ -97,7 +100,7 @@ void page6_get_ui_widgets(Page6Data *data, GtkBuilder *builder)
     }
 
     // Obtener los switches
-    data->essential_apps_switch = ADW_SWITCH_ROW(gtk_builder_get_object(builder, "essential_apps_switch"));
+    data->essential_apps_row = ADW_ACTION_ROW(gtk_builder_get_object(builder, "essential_apps_row"));
     // office_switch no existe en el UI
     data->utilities_switch = ADW_SWITCH_ROW(gtk_builder_get_object(builder, "utilities_switch"));
 
@@ -114,11 +117,14 @@ void page6_get_ui_widgets(Page6Data *data, GtkBuilder *builder)
     if (!data->repository_button) LOG_WARNING("No se pudo obtener repository_button");
 
     data->drivers_row = ADW_ACTION_ROW(gtk_builder_get_object(builder, "drivers_row"));
+    data->extras_row = ADW_ACTION_ROW(gtk_builder_get_object(builder, "extras_row"));
+    data->extras_button = GTK_BUTTON(gtk_builder_get_object(builder, "extras_button"));
+    if (!data->extras_button) LOG_WARNING("No se pudo obtener extras_button");
     data->repos_row = ADW_ACTION_ROW(gtk_builder_get_object(builder, "repos_row"));
     data->status_page = ADW_STATUS_PAGE(gtk_builder_get_object(builder, "page6_status"));
 
     // Verificar que se obtuvieron correctamente
-    if (!data->essential_apps_switch) LOG_WARNING("No se pudo obtener essential_apps_switch");
+    if (!data->essential_apps_row) LOG_WARNING("No se pudo obtener essential_apps_row");
 
     if (!data->utilities_switch) LOG_WARNING("No se pudo obtener utilities_switch");
     if (!data->essential_apps_button) LOG_WARNING("No se pudo obtener essential_apps_button");
@@ -184,6 +190,10 @@ void page6_connect_signals(Page6Data *data)
         LOG_INFO("Señal del botón de hardware conectada");
     }
 
+    // Conectar señal del botón de extras
+    if (data->extras_button)
+        g_signal_connect(data->extras_button, "clicked", G_CALLBACK(on_page6_extras_button_clicked), data);
+
     // Conectar señal del botón de aplicaciones esenciales
     if (data->essential_apps_button) {
         g_signal_connect(data->essential_apps_button, "clicked", G_CALLBACK(on_essential_apps_button_clicked), data);
@@ -209,10 +219,6 @@ void page6_connect_signals(Page6Data *data)
     }
 
     // Conectar señales de los switches
-    if (data->essential_apps_switch) {
-        g_signal_connect(data->essential_apps_switch, "notify::active", G_CALLBACK(on_essential_apps_switch_toggled), data);
-        LOG_INFO("Señal de essential_apps_switch conectada");
-    }
 
     // office_switch no existe en el UI
 
@@ -434,12 +440,11 @@ void page6_display_current_kernel(void)
 {
     GError *error = NULL;
     gchar *config_content = NULL;
-    const gchar *config_path = "data/bash/variables.sh";
     gchar *current_kernel = g_strdup("linux"); // Por defecto como copia
     gboolean found = FALSE;
 
     // Leer el archivo variables.sh
-    if (g_file_get_contents(config_path, &config_content, NULL, &error)) {
+    if (vars_read_text(&config_content)) {
         gchar **lines = g_strsplit(config_content, "\n", -1);
 
         for (int i = 0; lines[i] != NULL; i++) {
@@ -494,7 +499,7 @@ void page6_update_kernel_subtitle(const char* kernel_name)
 
     // Crear el nuevo subtítulo con el kernel seleccionado
     gchar *new_subtitle = g_strdup_printf("%s %s",
-        i18n_t("Kernel seleccionado:", "Selected kernel:", "Выбранное ядро:"), kernel_name);
+        i18n_t("Kernel seleccionado:"), kernel_name);
 
     // Actualizar el subtítulo del AdwActionRow del kernel
     adw_action_row_set_subtitle(g_page6_data->kernel_row, new_subtitle);
@@ -541,7 +546,11 @@ void page6_open_kernel_selection_window(Page6Data *data)
     }
 
     // Conectar señal para actualizar UI cuando se presione el botón guardar
+    // La ventana es un singleton que solo se oculta: sin desconectar antes,
+    // cada apertura añadía otro handler al mismo botón.
     if (kernel_window->save_button) {
+        g_signal_handlers_disconnect_by_func(kernel_window->save_button,
+                                             G_CALLBACK(on_kernel_save_clicked), data);
         g_signal_connect(kernel_window->save_button, "clicked",
                          G_CALLBACK(on_kernel_save_clicked), data);
     }
@@ -553,23 +562,6 @@ void page6_open_kernel_selection_window(Page6Data *data)
 }
 
 // Callbacks para los switches
-void on_essential_apps_switch_toggled(GObject *object, GParamSpec *pspec, gpointer user_data)
-{
-    Page6Data *data = (Page6Data *)user_data;
-    if (!data || !data->essential_apps_switch || !data->essential_apps_button) return;
-
-    gboolean active = adw_switch_row_get_active(data->essential_apps_switch);
-    gtk_widget_set_sensitive(GTK_WIDGET(data->essential_apps_button), active);
-
-    data->essential_apps_enabled = active;
-    LOG_INFO("Aplicaciones esenciales %s - botón %s",
-             active ? "activadas" : "desactivadas",
-             active ? "habilitado" : "deshabilitado");
-
-    // Guardar automáticamente en variables.sh
-    save_page6_switches_to_file();
-}
-
 // Callback para cuando se presiona el botón guardar en la ventana de kernels
 void on_kernel_save_clicked(GtkButton *button, gpointer user_data)
 {
@@ -589,6 +581,9 @@ gboolean page6_update_kernel_ui_delayed(gpointer user_data)
 
     // Actualizar el subtítulo del kernel leyendo desde variables.sh
     page6_display_current_kernel();
+
+    // El driver de NVIDIA depende del kernel (nvidia-open, -lts o -dkms)
+    window_hardware_auto_select_video_driver();
 
     LOG_INFO("UI del kernel actualizada después del guardado");
 
@@ -658,6 +653,22 @@ void page6_open_hardware_window(Page6Data *data)
     LOG_INFO("Ventana de configuración de hardware abierta");
 }
 
+// Abre la ventana de extras (bootloader, gestor de inicio y herramientas)
+static void on_page6_extras_button_clicked(GtkButton *button, gpointer user_data)
+{
+    Page6Data *data = user_data;
+    if (!data) return;
+
+    GtkWindow *parent_window = NULL;
+    if (data->main_content) {
+        GtkRoot *root = gtk_widget_get_root(data->main_content);
+        if (GTK_IS_WINDOW(root))
+            parent_window = GTK_WINDOW(root);
+    }
+
+    window_extras_show(window_extras_get_instance(), parent_window);
+}
+
 void on_essential_apps_button_clicked(GtkButton *button, gpointer user_data)
 {
     Page6Data *data = (Page6Data *)user_data;
@@ -698,6 +709,9 @@ void page6_open_system_window(Page6Data *data)
     LOG_INFO("Ventana de configuración del sistema abierta");
 }
 
+// TRUE mientras load_page6_switches_from_file aplica valores a los switches
+static gboolean g_page6_loading_switches = FALSE;
+
 void load_page6_switches_from_file(void)
 {
     if (!g_page6_data) {
@@ -707,59 +721,31 @@ void load_page6_switches_from_file(void)
 
     LOG_INFO("=== load_page6_switches_from_file INICIADO ===");
 
-    gchar *bash_file_path = g_build_filename(".", "data", "bash", "variables.sh", NULL);
-
     // Variables por defecto
-    gboolean essential_apps_enabled = TRUE;  // Aplicaciones esenciales activadas por defecto
+    // Las aplicaciones base ya no tienen interruptor: siempre están activas y
+    // lo que se instala lo decide su ventana (shell, sistemas de archivos...).
+    const gboolean essential_apps_enabled = TRUE;
     gboolean utilities_enabled = FALSE;
 
-    FILE *read_file = fopen(bash_file_path, "r");
-    if (read_file) {
-        char line[1024];
-        while (fgets(line, sizeof(line), read_file)) {
-            // Leer ESSENTIAL_APPS_ENABLED
-            if (g_str_has_prefix(line, "ESSENTIAL_APPS_ENABLED=")) {
-                char *value = line + 23;
-                line[strcspn(line, "\n")] = 0;
-                value = line + 23;
-                if (value[0] == '"' && strlen(value) > 1 && value[strlen(value)-1] == '"') {
-                    value[strlen(value)-1] = 0;
-                    value++;
-                }
-                essential_apps_enabled = (g_strcmp0(value, "true") == 0);
-                LOG_INFO("ESSENTIAL_APPS_ENABLED cargado: %s", essential_apps_enabled ? "true" : "false");
-            }
-            // Leer UTILITIES_ENABLED
-            else if (g_str_has_prefix(line, "UTILITIES_ENABLED=")) {
-                char *value = line + 18;
-                line[strcspn(line, "\n")] = 0;
-                value = line + 18;
-                if (value[0] == '"' && strlen(value) > 1 && value[strlen(value)-1] == '"') {
-                    value[strlen(value)-1] = 0;
-                    value++;
-                }
-                utilities_enabled = (g_strcmp0(value, "true") == 0);
-                LOG_INFO("UTILITIES_ENABLED cargado: %s", utilities_enabled ? "true" : "false");
-            }
-        }
-        fclose(read_file);
+    GHashTable *vars = vars_load_all();
+    if (vars) {
+        const gchar *value = g_hash_table_lookup(vars, "UTILITIES_ENABLED");
+        if (value) utilities_enabled = (g_strcmp0(value, "true") == 0);
+
+        g_hash_table_unref(vars);
     } else {
         LOG_INFO("Archivo variables.sh no existe, usando valores por defecto para switches");
     }
+
+    // Mientras se aplican los valores a los switches, notify::active no debe
+    // reescribir el archivo que se acaba de leer.
+    g_page6_loading_switches = TRUE;
 
     // Actualizar datos internos
     g_page6_data->essential_apps_enabled = essential_apps_enabled;
     g_page6_data->utilities_enabled = utilities_enabled;
 
     // Actualizar widgets UI si están disponibles
-    if (g_page6_data->essential_apps_switch) {
-        adw_switch_row_set_active(g_page6_data->essential_apps_switch, essential_apps_enabled);
-        // Habilitar/deshabilitar botón según el estado del switch
-        if (g_page6_data->essential_apps_button) {
-            gtk_widget_set_sensitive(GTK_WIDGET(g_page6_data->essential_apps_button), essential_apps_enabled);
-        }
-    }
-
     if (g_page6_data->utilities_switch) {
         adw_switch_row_set_active(g_page6_data->utilities_switch, utilities_enabled);
         // Habilitar/deshabilitar botón según el estado del switch
@@ -768,7 +754,10 @@ void load_page6_switches_from_file(void)
         }
     }
 
-    g_free(bash_file_path);
+    g_page6_loading_switches = FALSE;
+
+    // Dejar ESSENTIAL_APPS_ENABLED="true" aunque el archivo traiga otro valor
+    save_page6_switches_to_file();
     LOG_INFO("=== load_page6_switches_from_file FINALIZADO ===");
 }
 
@@ -776,10 +765,7 @@ static void apply_page6_vars(GString *content, gpointer user_data)
 {
     Page6Data *data = (Page6Data *)user_data;
 
-    if (data->essential_apps_switch) {
-        gboolean active = adw_switch_row_get_active(data->essential_apps_switch);
-        vars_upsert(content, "ESSENTIAL_APPS_ENABLED", active ? "true" : "false");
-    }
+    vars_upsert(content, "ESSENTIAL_APPS_ENABLED", "true");
 
     if (data->utilities_switch) {
         gboolean active = adw_switch_row_get_active(data->utilities_switch);
@@ -793,11 +779,9 @@ void save_page6_switches_to_file(void)
         LOG_ERROR("g_page6_data es NULL en save_page6_switches_to_file");
         return;
     }
-    LOG_INFO("=== save_page6_switches_to_file INICIADO ===");
+    if (g_page6_loading_switches) return;
     if (!vars_update(apply_page6_vars, g_page6_data))
         LOG_WARNING("No se pudo guardar switches de página 6");
-    else
-        LOG_INFO("=== save_page6_switches_to_file FINALIZADO ===");
 }
 
 // Implementaciones para el botón de programas extra
@@ -934,66 +918,68 @@ void page6_update_language(void)
 
     if (g_page6_data->status_page) {
         adw_status_page_set_title(g_page6_data->status_page,
-            i18n_t("Sistema", "System", "Система"));
+            i18n_t("Sistema"));
         adw_status_page_set_description(g_page6_data->status_page,
-            i18n_t("Elige que Kernel, Drivers y Aplicaciones deseas instalar.",
-                   "Choose the Kernel, Drivers and Applications to install.",
-                   "Выберите ядро, драйверы и приложения для установки."));
+            i18n_t("Elige que Kernel, Drivers y Aplicaciones deseas instalar."));
     }
     if (g_page6_data->kernel_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->kernel_row),
-            i18n_t("Kernel", "Kernel", "Ядро"));
+            i18n_t("Kernel"));
         page6_display_current_kernel();
     }
     if (g_page6_data->drivers_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->drivers_row),
-            i18n_t("Drivers", "Drivers", "Драйверы"));
+            i18n_t("Drivers"));
         adw_action_row_set_subtitle(g_page6_data->drivers_row,
-            i18n_t("Módulos de video, sonido, wifi, Bluetooth",
-                   "Video, audio, wifi, Bluetooth modules",
-                   "Модули видео, аудио, wifi, Bluetooth"));
+            i18n_t("Módulos de video, Sonido, Wifi y Bluetooth"));
+    }
+    if (g_page6_data->extras_row) {
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->extras_row),
+            i18n_t("Extras"));
+        adw_action_row_set_subtitle(g_page6_data->extras_row,
+            i18n_t("Bootloader, Shell, Gestor de inicio y Herramientas"));
     }
     if (g_page6_data->repos_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->repos_row),
-            i18n_t("Repositorios", "Repositories", "Репозитории"));
+            i18n_t("Repositorios"));
         adw_action_row_set_subtitle(g_page6_data->repos_row,
-            i18n_t("Official y Unofficial Repositorios de usuarios",
-                   "Official and unofficial user repositories",
-                   "Официальные и неофициальные репозитории"));
+            i18n_t("Official y Unofficial Repositorios de usuarios"));
     }
-    if (g_page6_data->essential_apps_switch) {
-        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->essential_apps_switch),
-            i18n_t("Aplicaciones base", "Base Applications", "Базовые приложения"));
-        adw_action_row_set_subtitle(ADW_ACTION_ROW(g_page6_data->essential_apps_switch),
-            i18n_t("Sistemas de archivos, shell, códecs, etc",
-                   "Filesystems, shell, codecs, etc",
-                   "Файловые системы, shell, кодеки и т.д."));
+    if (g_page6_data->essential_apps_row) {
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->essential_apps_row),
+            i18n_t("Aplicaciones base"));
+        adw_action_row_set_subtitle(g_page6_data->essential_apps_row,
+            i18n_t("Sistemas de archivos, Compresión y Códecs"));
     }
     if (g_page6_data->utilities_switch) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->utilities_switch),
-            i18n_t("Utilidades", "Utilities", "Утилиты"));
+            i18n_t("Utilidades"));
         adw_action_row_set_subtitle(ADW_ACTION_ROW(g_page6_data->utilities_switch),
-            i18n_t("Como navegadores, IDEs, Office, Vlc, Gamming, etc",
-                   "Browsers, IDEs, Office, VLC, Gaming, etc",
-                   "Браузеры, IDE, офис, VLC, игры и т.д."));
+            i18n_t("Como navegadores, IDEs, Office, Vlc, Gamming, etc"));
     }
     if (g_page6_data->program_extra_button)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->program_extra_button),
-            i18n_t("Agrega Programas Extras", "Add Extra Programs", "Добавить дополнительные программы"));
+            i18n_t("Agrega Programas Extras"));
 
     WindowKernelData *kernel_window = window_kernel_get_instance();
     if (kernel_window)
         window_kernel_update_language(kernel_window);
 
-    WindowHardwareData *hardware_window = window_hardware_get_instance();
+    // peek: no crear la ventana (ni lanzar lspci/lsusb) solo por cambiar de
+    // idioma; al crearse más tarde ya se inicializa con el idioma actual.
+    WindowHardwareData *hardware_window = window_hardware_peek_instance();
     if (hardware_window)
         window_hardware_update_language(hardware_window);
+
+    WindowExtrasData *extras_window = window_extras_peek_instance();
+    if (extras_window)
+        window_extras_update_language(extras_window);
 
     WindowReposData *repos_window = window_repos_get_instance();
     if (repos_window)
         window_repos_update_language(repos_window);
 
-    WindowSystemData *system_window = window_system_get_instance();
+    WindowSystemData *system_window = window_system_peek_instance();
     if (system_window)
         window_system_update_language(system_window);
 

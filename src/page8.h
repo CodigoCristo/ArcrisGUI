@@ -5,51 +5,73 @@
 #include <adwaita.h>
 #include <vte/vte.h>
 
+/*
+ * Página 8: instalación.
+ *
+ * Muestra el título, el paso actual, una barra de progreso y la lista de
+ * pasos; un botón alterna la lista con el registro detallado (la terminal
+ * donde corre install.sh).
+ *
+ * install.sh informa de su avance escribiendo líneas en el archivo cuya ruta
+ * recibe en la variable de entorno ARCRIS_PROGRESS_FILE:
+ *
+ *   STEPS|título 1|título 2|...   lista completa de pasos
+ *   STEP|n                        empieza el paso n (1 = el primero)
+ *   DONE                          todos los pasos han terminado
+ *
+ * Si el script no escribe nada (uno que no conozca el protocolo), la barra
+ * se queda en modo de actividad y la lista vacía, como antes.
+ */
+
 // Estructura para datos de la página 8
 typedef struct _Page8Data {
     AdwCarousel *carousel;
     GtkRevealer *revealer;
-    
+
     // Widget principal de la página
     GtkWidget *main_content;
-    
-    // Stack principal para alternar entre carousel y terminal
-    GtkStack *main_stack;
-    GtkToggleButton *terminal_button;
-    
-    // Widgets del carousel de imágenes
-    AdwCarousel *image_carousel;
-    AdwCarouselIndicatorLines *carousel_indicators;
-    
-    // Imágenes del carousel
-    GtkPicture *carousel_image1;
-    GtkPicture *carousel_image2;
-    GtkPicture *carousel_image3;
-    GtkPicture *carousel_image4;
-    
-    // Labels y otros widgets
+
+    // Cabecera
     GtkLabel *install_title;
-    GtkLabel *carousel_info;
+    GtkLabel *step_label;
     GtkProgressBar *progress_bar;
-    
-    // Widgets de la terminal
+
+    // Lista de pasos / registro detallado
+    GtkStack *main_stack;
+    GtkScrolledWindow *steps_scroll;
+    GtkListBox *steps_list;
     VteTerminal *vte_terminal;
-    GtkLabel *terminal_title;
-    GtkLabel *terminal_info;
-    
-    // Timer para cambio automático de imágenes
-    guint carousel_timeout_id;
-    gint current_image_index;
-    gint total_images;
-    
-    // Timer para animación del progress bar
+
+    // Pie
+    GtkLabel *carousel_info;
+    GtkToggleButton *terminal_button;
+    AdwButtonContent *terminal_button_content;
+
+    // Pasos anunciados por el script
+    GPtrArray *step_titles;   // gchar*: títulos en español (clave de traducción)
+    GPtrArray *step_rows;     // AdwActionRow* de cada paso (no se poseen)
+    gint current_step;        // 1 = primero; 0 = aún ninguno
+    gboolean steps_done;      // el script anunció DONE
+
+    // Archivo de progreso que escribe el script
+    gchar *progress_path;
+    guint progress_lines_read;
+
+    // Timer que lee el progreso (y mueve la barra mientras no hay pasos)
     guint progress_bar_timeout_id;
-    
+
+    // Animación continua de la barra
+    guint bar_tick_id;          // callback por fotograma
+    gint64 last_frame;          // instante del fotograma anterior
+    double shown_fraction;      // fracción que se está mostrando
+    gint64 step_started;        // cuándo empezó el paso en curso
+    double avg_step_seconds;    // duración media de los pasos ya terminados
+    guint steps_timed;
+
     // Estado de la página
     gboolean is_installing;
-    gboolean carousel_auto_advance;
     gboolean terminal_visible;
-    
+
 } Page8Data;
 
 // Funciones principales de la página 8
@@ -60,16 +82,6 @@ void page8_cleanup(Page8Data *data);
 void page8_setup_widgets(Page8Data *data);
 void page8_load_data(Page8Data *data);
 
-// Funciones del carousel
-void page8_start_carousel_timer(Page8Data *data);
-void page8_stop_carousel_timer(Page8Data *data);
-gboolean page8_carousel_timeout_callback(gpointer user_data);
-void page8_advance_carousel(Page8Data *data);
-
-// Funciones del progress bar
-void page8_start_progress_bar_pulse(Page8Data *data);
-void page8_stop_progress_bar_pulse(Page8Data *data);
-
 // Funciones de instalación
 void page8_start_installation(Page8Data *data);
 void page8_stop_installation(Page8Data *data);
@@ -77,9 +89,8 @@ void page8_execute_install_script(Page8Data *data);
 
 // Funciones de terminal
 void page8_setup_terminal(Page8Data *data);
-void page8_toggle_terminal(Page8Data *data);
 void page8_show_terminal(Page8Data *data);
-void page8_show_carousel(Page8Data *data);
+void page8_show_steps(Page8Data *data);
 void page8_terminal_output(Page8Data *data, const gchar *text);
 
 // Callbacks

@@ -16,6 +16,8 @@ typedef struct _Page4Data {
     AdwEntryRow *username_entry;
     AdwPasswordEntryRow *password_entry;
     AdwPasswordEntryRow *password_confirm_entry;
+    GtkWidget *password_check;         // marca de aprobado del campo de contraseña
+    GtkWidget *password_match_check;   // marca de aprobado del campo de confirmación
 
     // Widgets para hostname
     AdwEntryRow *hostname_entry;
@@ -52,6 +54,8 @@ gboolean page4_go_to_next_page(Page4Data *data);
 gboolean page4_go_to_previous_page(Page4Data *data);
 gboolean page4_is_installation_complete(void);
 void page4_on_enter(void);
+void page4_on_leave(void);
+gboolean page4_can_continue(void);
 gboolean page4_delayed_validation(Page4Data *data);
 
 

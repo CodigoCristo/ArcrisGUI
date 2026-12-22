@@ -1,7 +1,6 @@
 #include "page2.h"
 #include "variables_utils.h"
 #include "config.h"
-#include "internet.h"
 #include "i18n.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +11,9 @@
 
 // Variable global para datos de la página 2
 static Page2Data *g_page2_data = NULL;
+
+// Timer de 1 s que refresca el reloj de la página
+static guint g_page2_time_timer_id = 0;
 
 // Tabla de mapeo país → layout de teclado
 typedef struct {
@@ -275,82 +277,164 @@ static void country_to_keyboard(const gchar *country_code,
     }
 }
 
-// Obtiene el idioma desde la API (ej: "es-PE,qu,ay")
-static gchar* page2_get_language_from_api(void)
-{
-    SoupSession *session = soup_session_new();
-    SoupMessage *msg = soup_message_new("GET", "https://ipapi.co/languages");
-    gchar *language_code = NULL;
+// ── Geolocalización por IP (idioma y zona horaria) ──────────────────────────
+//
+// Estas peticiones se hacen desde un hilo de trabajo. Todo lo que llega de la
+// red se trata como no fiable: se limita el tamaño, se exige HTTP 200 y se
+// valida el formato antes de usarlo. Si la API devuelve un error (p. ej. 429
+// por límite de peticiones) su texto NO debe acabar como idioma o zona horaria.
 
-    if (msg) {
-        GBytes *response_body = soup_session_send_and_read(session, msg, NULL, NULL);
-        if (response_body) {
-            const char *body_data = g_bytes_get_data(response_body, NULL);
-            if (body_data) {
-                gchar **languages = g_strsplit(body_data, ",", -1);
-                if (languages && languages[0])
-                    language_code = g_strstrip(g_strdup(languages[0]));
-                g_strfreev(languages);
-            }
-            g_bytes_unref(response_body);
+#define GEO_API_LANGUAGES_URL "https://ipapi.co/languages"
+#define GEO_API_TIMEZONE_URL  "https://ipapi.co/timezone"
+#define GEO_API_TIMEOUT_SECONDS 10
+#define GEO_API_MAX_BODY_BYTES  256
+
+// Descarga un texto corto. Devuelve una cadena nueva terminada en NUL y sin
+// espacios alrededor, o NULL ante cualquier fallo.
+static gchar* page2_http_get_text(SoupSession *session, const gchar *url)
+{
+    SoupMessage *msg = soup_message_new("GET", url);
+    if (!msg) return NULL;
+
+    GError *error = NULL;
+    GBytes *body = soup_session_send_and_read(session, msg, NULL, &error);
+    gchar *text = NULL;
+
+    if (!body) {
+        LOG_WARNING("Petición a %s fallida: %s", url,
+                    error ? error->message : "error desconocido");
+    } else if (soup_message_get_status(msg) != SOUP_STATUS_OK) {
+        LOG_WARNING("Petición a %s devolvió HTTP %u", url,
+                    (guint)soup_message_get_status(msg));
+    } else {
+        // El GBytes NO termina en NUL: copiar con su longitud real
+        gsize len = 0;
+        const gchar *data = g_bytes_get_data(body, &len);
+
+        if (data && len > 0 && len <= GEO_API_MAX_BODY_BYTES &&
+            g_utf8_validate(data, len, NULL)) {
+            text = g_strstrip(g_strndup(data, len));
+            if (*text == '\0')
+                g_clear_pointer(&text, g_free);
+        } else {
+            LOG_WARNING("Respuesta de %s vacía, demasiado larga o no válida", url);
         }
-        g_object_unref(msg);
     }
-    g_object_unref(session);
+
+    g_clear_error(&error);
+    g_clear_pointer(&body, g_bytes_unref);
+    g_object_unref(msg);
+    return text;
+}
+
+// "es-PE", "en", "zh-Hans"... : 2-3 letras y, opcionalmente, '-' + 2-4 alfanuméricos
+static gboolean page2_is_valid_language_tag(const gchar *tag)
+{
+    if (!tag) return FALSE;
+
+    gsize i = 0;
+    while (g_ascii_isalpha(tag[i])) i++;
+    if (i < 2 || i > 3) return FALSE;
+    if (tag[i] == '\0') return TRUE;
+    if (tag[i] != '-') return FALSE;
+
+    gsize start = ++i;
+    while (g_ascii_isalnum(tag[i])) i++;
+    return tag[i] == '\0' && (i - start) >= 2 && (i - start) <= 4;
+}
+
+// "America/Lima", "Etc/GMT+5"... : solo caracteres propios de un nombre tz
+static gboolean page2_is_valid_timezone_name(const gchar *tz)
+{
+    if (!tz || !*tz || strlen(tz) > 64) return FALSE;
+    if (tz[0] == '/' || strstr(tz, "..")) return FALSE;
+
+    for (const gchar *p = tz; *p; p++) {
+        if (!g_ascii_isalnum(*p) && *p != '/' && *p != '_' && *p != '-' && *p != '+')
+            return FALSE;
+    }
+    return TRUE;
+}
+
+// Obtiene el idioma desde la API (ej: "es-PE,qu,ay" → "es-PE")
+static gchar* page2_get_language_from_api(SoupSession *session)
+{
+    gchar *body = page2_http_get_text(session, GEO_API_LANGUAGES_URL);
+    if (!body) return NULL;
+
+    gchar *language_code = NULL;
+    gchar **languages = g_strsplit(body, ",", 2);
+    if (languages && languages[0]) {
+        g_strstrip(languages[0]);
+        if (page2_is_valid_language_tag(languages[0]))
+            language_code = g_strdup(languages[0]);
+        else
+            LOG_WARNING("Idioma devuelto por la API con formato inesperado; se ignora");
+    }
+    g_strfreev(languages);
+    g_free(body);
     return language_code;
 }
 
 // Obtiene la zona horaria desde la API
-static gchar* page2_get_timezone_from_api(void)
+static gchar* page2_get_timezone_from_api(SoupSession *session)
 {
-    SoupSession *session = soup_session_new();
-    SoupMessage *msg = soup_message_new("GET", "https://ipapi.co/timezone");
-    gchar *timezone_code = NULL;
+    gchar *timezone_code = page2_http_get_text(session, GEO_API_TIMEZONE_URL);
 
-    if (msg) {
-        GBytes *response_body = soup_session_send_and_read(session, msg, NULL, NULL);
-        if (response_body) {
-            const char *body_data = g_bytes_get_data(response_body, NULL);
-            if (body_data) {
-                gchar *clean = g_strstrip(g_strdup(body_data));
-                if (clean && strlen(clean) > 0)
-                    timezone_code = clean;
-                else
-                    g_free(clean);
-            }
-            g_bytes_unref(response_body);
-        }
-        g_object_unref(msg);
+    if (timezone_code && !page2_is_valid_timezone_name(timezone_code)) {
+        LOG_WARNING("Zona horaria devuelta por la API con formato inesperado; se ignora");
+        g_clear_pointer(&timezone_code, g_free);
     }
-    g_object_unref(session);
     return timezone_code;
 }
 
-// Función para encontrar y seleccionar automáticamente un elemento en ComboRow
-static void auto_select_in_combo_row(AdwComboRow *combo_row, const gchar *search_text)
+// Función para encontrar y seleccionar automáticamente un elemento en ComboRow.
+// Prefiere la coincidencia exacta; si no la hay, la primera que empiece igual
+// (p. ej. "es_PE" → "es_PE.UTF-8"). Devuelve TRUE si seleccionó algo.
+static gboolean auto_select_in_combo_row(AdwComboRow *combo_row, const gchar *search_text)
 {
-    if (!combo_row || !search_text) return;
+    if (!combo_row || !search_text) return FALSE;
 
     GListModel *model = adw_combo_row_get_model(combo_row);
-    if (!model) return;
+    if (!model) return FALSE;
 
     guint n_items = g_list_model_get_n_items(model);
+    guint prefix_match = GTK_INVALID_LIST_POSITION;
+    guint exact_match = GTK_INVALID_LIST_POSITION;
 
-    for (guint i = 0; i < n_items; i++) {
+    for (guint i = 0; i < n_items && exact_match == GTK_INVALID_LIST_POSITION; i++) {
         GtkStringObject *item = GTK_STRING_OBJECT(g_list_model_get_item(model, i));
-        if (item) {
-            const gchar *item_text = gtk_string_object_get_string(item);
-            if (item_text && g_str_has_prefix(item_text, search_text)) {
-                adw_combo_row_set_selected(combo_row, i);
-                g_print("✅ Auto-seleccionado en ComboRow: %s\n", item_text);
-                g_object_unref(item);
-                return;
-            }
-            g_object_unref(item);
+        if (!item) continue;
+
+        const gchar *item_text = gtk_string_object_get_string(item);
+        if (item_text) {
+            if (strcmp(item_text, search_text) == 0)
+                exact_match = i;
+            else if (prefix_match == GTK_INVALID_LIST_POSITION &&
+                     g_str_has_prefix(item_text, search_text))
+                prefix_match = i;
         }
+        g_object_unref(item);
     }
-    g_print("⚠ No se encontró '%s' en ComboRow\n", search_text);
+
+    guint found = (exact_match != GTK_INVALID_LIST_POSITION) ? exact_match : prefix_match;
+    if (found == GTK_INVALID_LIST_POSITION) {
+        g_print("⚠ No se encontró '%s' en ComboRow\n", search_text);
+        return FALSE;
+    }
+
+    adw_combo_row_set_selected(combo_row, found);
+    g_print("✅ Auto-seleccionado en ComboRow: %s\n", search_text);
+    return TRUE;
 }
+
+// Mientras es TRUE los callbacks de los ComboRow no guardan en disco: se usa
+// al aplicar varios cambios seguidos para escribir variables.sh una sola vez.
+static gboolean g_page2_suppress_save = FALSE;
+
+// TRUE mientras hay un hilo de autoconfiguración en marcha (solo se toca
+// desde el hilo principal).
+static gboolean g_page2_auto_config_running = FALSE;
 
 // Estructura para pasar datos al hilo de configuración automática
 typedef struct {
@@ -363,12 +447,18 @@ static gboolean apply_auto_config_to_ui(gpointer user_data)
 {
     AutoConfigData *config_data = (AutoConfigData *)user_data;
 
+    g_page2_auto_config_running = FALSE;
+
     if (!g_page2_data) {
         g_free(config_data->detected_language);
         g_free(config_data->detected_timezone);
         g_free(config_data);
         return FALSE;
     }
+
+    // Los cambios siguientes disparan notify::selected-item varias veces:
+    // suprimir el guardado y escribir el archivo una sola vez al final.
+    g_page2_suppress_save = TRUE;
 
     // Configurar teclado basándose en el país del idioma detectado
     // ej: "es-PE" → extraer "PE" → buscar en tabla → latam / la-latin1
@@ -397,13 +487,13 @@ static gboolean apply_auto_config_to_ui(gpointer user_data)
 
     // Configurar zona horaria
     if (config_data->detected_timezone) {
+        // Solo se acepta si existe en la lista de zonas del sistema
         auto_select_in_combo_row(g_page2_data->combo_timezone, config_data->detected_timezone);
-        setenv("TZ", config_data->detected_timezone, 1);
-        tzset();
         if (g_page2_data->time_label)
             update_time_display(NULL);
     }
 
+    g_page2_suppress_save = FALSE;
     save_combo_selections_to_file();
 
     g_free(config_data->detected_language);
@@ -418,8 +508,16 @@ static gpointer auto_config_worker_thread(gpointer user_data)
 {
     AutoConfigData *config_data = g_malloc0(sizeof(AutoConfigData));
 
-    config_data->detected_language = page2_get_language_from_api();
-    config_data->detected_timezone = page2_get_timezone_from_api();
+    // Una sola sesión para ambas peticiones (reutiliza la conexión TLS), con
+    // límite de tiempo para no dejar el hilo colgado si la red no responde.
+    SoupSession *session = soup_session_new();
+    soup_session_set_timeout(session, GEO_API_TIMEOUT_SECONDS);
+    soup_session_set_idle_timeout(session, GEO_API_TIMEOUT_SECONDS);
+
+    config_data->detected_language = page2_get_language_from_api(session);
+    config_data->detected_timezone = page2_get_timezone_from_api(session);
+
+    g_object_unref(session);
 
     if (!config_data->detected_language)
         LOG_WARNING("No se pudo detectar el idioma desde API");
@@ -434,6 +532,10 @@ static gpointer auto_config_worker_thread(gpointer user_data)
 void auto_configure_combo_rows(void)
 {
     if (!g_page2_data) return;
+
+    // Evitar dos detecciones simultáneas (inicio + reconexión de internet)
+    if (g_page2_auto_config_running) return;
+    g_page2_auto_config_running = TRUE;
 
     g_print("🌐 Iniciando configuración automática (modo asíncrono)...\n");
 
@@ -453,14 +555,23 @@ gboolean execute_system_command_to_list(const char *command, GtkStringList *list
         return FALSE;
     }
 
+    // Acumular y añadir de una vez: gtk_string_list_append emite
+    // items-changed por cada elemento (cientos de zonas horarias).
+    GStrvBuilder *builder = g_strv_builder_new();
     char buffer[256];
     while (fgets(buffer, sizeof(buffer), fp) != NULL) {
         // Eliminar el salto de línea al final
         buffer[strcspn(buffer, "\n")] = '\0';
-        gtk_string_list_append(list, buffer);
+        if (buffer[0] != '\0')
+            g_strv_builder_add(builder, buffer);
     }
-
     pclose(fp);
+
+    GStrv items = g_strv_builder_end(builder);
+    g_strv_builder_unref(builder);
+    gtk_string_list_splice(list, g_list_model_get_n_items(G_LIST_MODEL(list)), 0,
+                           (const char * const *)items);
+    g_strfreev(items);
     return TRUE;
 }
 
@@ -550,6 +661,7 @@ void page2_setup_combo_row(AdwComboRow *combo_row, GtkStringList *model,
     // Configurar el ComboRow
     adw_combo_row_set_model(combo_row, G_LIST_MODEL(model));
     adw_combo_row_set_expression(combo_row, exp);
+    gtk_expression_unref(exp);  // el ComboRow toma su propia referencia
     adw_combo_row_set_search_match_mode(combo_row, GTK_STRING_FILTER_MATCH_MODE_SUBSTRING);
 
     // Conectar callback si se proporciona
@@ -592,10 +704,6 @@ void on_timezone_selection_changed(AdwComboRow *combo_row, GParamSpec *pspec, gp
     if (selected_item) {
         const gchar *timezone = gtk_string_object_get_string(selected_item);
         g_print("Zona horaria seleccionada: %s\n", timezone);
-
-        // Aplicar inmediatamente la zona horaria
-        setenv("TZ", timezone, 1);
-        tzset();
 
         // Forzar actualización inmediata del tiempo
         if (g_page2_data && g_page2_data->time_label) {
@@ -642,12 +750,9 @@ static void apply_page2_vars(GString *content, gpointer user_data)
 
 void save_combo_selections_to_file(void)
 {
-    if (!g_page2_data) return;
-    LOG_INFO("=== save_combo_selections_to_file INICIADO ===");
+    if (!g_page2_data || g_page2_suppress_save) return;
     if (!vars_update(apply_page2_vars, NULL))
         LOG_WARNING("No se pudo guardar selecciones de página 2");
-    else
-        LOG_INFO("=== save_combo_selections_to_file FINALIZADO ===");
 }
 
 gboolean update_time_display(gpointer user_data)
@@ -664,23 +769,31 @@ gboolean update_time_display(gpointer user_data)
         timezone = gtk_string_object_get_string(selected_item);
     }
 
-    // Configurar la zona horaria si está disponible
-    if (timezone && strlen(timezone) > 0) {
-        setenv("TZ", timezone, 1);
-        tzset();
+    // Calcular la hora en la zona elegida sin tocar el entorno del proceso:
+    // setenv("TZ")/tzset() cada segundo no es seguro con otros hilos activos
+    // (libsoup, GIO) que pueden estar leyendo el entorno.
+    GTimeZone *tz = NULL;
+    if (timezone && *timezone)
+        tz = g_time_zone_new_identifier(timezone);
+    if (!tz)
+        tz = g_time_zone_new_local();
+
+    GDateTime *now = g_date_time_new_now(tz);
+    if (now) {
+        // Reloj de 12 horas. AM/PM se escribe a mano: %p depende de la
+        // configuración regional y en algunas queda vacío.
+        gchar *clock = g_date_time_format(now, "%I:%M:%S");
+        gchar *date = g_date_time_format(now, "%d/%m/%Y");
+        gchar *time_string = g_strdup_printf("%s %s - %s", clock,
+            g_date_time_get_hour(now) < 12 ? "AM" : "PM", date);
+        g_free(clock);
+        g_free(date);
+        if (time_string)
+            gtk_label_set_text(g_page2_data->time_label, time_string);
+        g_free(time_string);
+        g_date_time_unref(now);
     }
-
-    // Obtener la hora actual
-    time_t raw_time;
-    struct tm *time_info;
-    char time_string[64];
-
-    time(&raw_time);
-    time_info = localtime(&raw_time);
-    strftime(time_string, sizeof(time_string), "%H:%M:%S - %d/%m/%Y", time_info);
-
-    // Actualizar el label
-    gtk_label_set_text(g_page2_data->time_label, time_string);
+    g_time_zone_unref(tz);
 
     return TRUE; // Continuar actualizando
 }
@@ -698,57 +811,53 @@ void open_keyboard_settings(GtkButton *button, gpointer user_data)
     g_free(full_command);
 }
 
-// Función auxiliar para abrir la aplicación de visualización de teclado
-static gpointer open_tecla_task(gpointer data) {
-    if (!g_page2_data || !g_page2_data->combo_keyboard || !g_page2_data->combo_keymap) {
-        return NULL;
+// Un layout X11 solo contiene letras, dígitos, '-' y '_'
+static gboolean page2_is_valid_layout_name(const gchar *layout)
+{
+    if (!layout || !*layout || strlen(layout) > 32) return FALSE;
+    for (const gchar *p = layout; *p; p++)
+        if (!g_ascii_isalnum(*p) && *p != '-' && *p != '_') return FALSE;
+    return TRUE;
+}
+
+// Lanza un programa sin esperar por él y sin pasar por una shell
+static void page2_spawn_detached(const gchar * const *argv)
+{
+    GError *error = NULL;
+    if (!g_spawn_async(NULL, (gchar **)argv, NULL,
+                       G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
+                       G_SPAWN_STDERR_TO_DEV_NULL,
+                       NULL, NULL, NULL, &error)) {
+        LOG_WARNING("No se pudo ejecutar %s: %s", argv[0],
+                    error ? error->message : "error desconocido");
+        g_clear_error(&error);
     }
-
-    // Obtener el String del Row1 (teclado X11 seleccionado)
-    GtkStringObject *keyboard_item = adw_combo_row_get_selected_item(g_page2_data->combo_keyboard);
-    const gchar *keyboard_layout = NULL;
-
-    // Obtener el String del Row2 (keymap TTY seleccionado)
-    GtkStringObject *keymap_item = adw_combo_row_get_selected_item(g_page2_data->combo_keymap);
-    const gchar *keymap_tty = NULL;
-
-    if (keyboard_item) {
-        keyboard_layout = gtk_string_object_get_string(keyboard_item);
-    }
-
-    if (keymap_item) {
-        keymap_tty = gtk_string_object_get_string(keymap_item);
-    }
-
-    if (keyboard_layout && keymap_tty) {
-        // Abrir kbd-layout-viewer5 con el layout seleccionado
-        gchar *viewer_command = g_strdup_printf("kbd-layout-viewer5 -l %s &", keyboard_layout);
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-result"
-        system(viewer_command);
-#pragma GCC diagnostic pop
-        g_free(viewer_command);
-        g_print("Abriendo visualización de teclado para: %s\n", keyboard_layout);
-
-        // Ejecutar comandos para cambiar el idioma en el sistema
-        gchar *x11_command = g_strdup_printf("sudo setxkbmap %s 2>/dev/null || true", keyboard_layout);
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-result"
-        system(x11_command);
-#pragma GCC diagnostic pop
-        g_free(x11_command);
-        g_print("Configurando teclado X11: %s\n", keyboard_layout);
-    }
-
-    return NULL;
 }
 
 // Función para abrir la aplicación de visualización de teclado
 void open_tecla(GtkButton *button, gpointer user_data)
 {
-    // Ejecutar en un hilo separado para no bloquear la interfaz
-    GThread *thread = g_thread_new("open-tecla-thread", open_tecla_task, NULL);
-    g_thread_unref(thread);
+    if (!g_page2_data || !g_page2_data->combo_keyboard || !g_page2_data->combo_keymap)
+        return;
+
+    // Los widgets se leen aquí, en el hilo principal (antes se hacía desde un
+    // hilo secundario, lo que no es seguro en GTK).
+    GtkStringObject *keyboard_item = adw_combo_row_get_selected_item(g_page2_data->combo_keyboard);
+    GtkStringObject *keymap_item = adw_combo_row_get_selected_item(g_page2_data->combo_keymap);
+    if (!keyboard_item || !keymap_item) return;
+
+    const gchar *keyboard_layout = gtk_string_object_get_string(keyboard_item);
+    if (!page2_is_valid_layout_name(keyboard_layout)) return;
+
+    // Visor de la distribución seleccionada
+    const gchar *viewer_argv[] = { "kbd-layout-viewer5", "-l", keyboard_layout, NULL };
+    page2_spawn_detached(viewer_argv);
+    g_print("Abriendo visualización de teclado para: %s\n", keyboard_layout);
+
+    // Aplicar la distribución en la sesión actual (-n: nunca pedir contraseña)
+    const gchar *xkb_argv[] = { "sudo", "-n", "setxkbmap", keyboard_layout, NULL };
+    page2_spawn_detached(xkb_argv);
+    g_print("Configurando teclado X11: %s\n", keyboard_layout);
 }
 
 // Función principal de inicialización de la página 2
@@ -813,7 +922,7 @@ void page2_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     g_signal_connect(g_page2_data->tecla_button, "clicked", G_CALLBACK(open_tecla), NULL);
 
     // Iniciar actualización de tiempo cada segundo
-    g_timeout_add_seconds(1, update_time_display, NULL);
+    g_page2_time_timer_id = g_timeout_add_seconds(1, update_time_display, NULL);
 
     // Añadir la página al carousel
     adw_carousel_append(carousel, page2);
@@ -825,6 +934,11 @@ void page2_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
 // Función de limpieza
 void page2_cleanup(Page2Data *data)
 {
+    if (g_page2_time_timer_id > 0) {
+        g_source_remove(g_page2_time_timer_id);
+        g_page2_time_timer_id = 0;
+    }
+
     if (g_page2_data) {
         g_free(g_page2_data);
         g_page2_data = NULL;
@@ -837,49 +951,41 @@ void page2_update_language(void)
 
     if (g_page2_data->status_page) {
         adw_status_page_set_title(g_page2_data->status_page,
-            i18n_t("Sistema local", "Local System", "Система"));
+            i18n_t("Sistema local"));
         adw_status_page_set_description(g_page2_data->status_page,
-            i18n_t("Ingrese una distribución del teclado, Zona Horaria y Localidad.",
-                   "Enter a keyboard layout, Timezone and Locale.",
-                   "Введите раскладку клавиатуры, часовой пояс и локаль."));
+            i18n_t("Ingrese una distribución del teclado, Zona Horaria y Localidad."));
     }
     if (g_page2_data->group_keyboard)
         adw_preferences_group_set_title(g_page2_data->group_keyboard,
-            i18n_t("Teclado", "Keyboard", "Клавиатура"));
+            i18n_t("Teclado"));
     if (g_page2_data->group_timezone)
         adw_preferences_group_set_title(g_page2_data->group_timezone,
-            i18n_t("Zona Horaria", "Timezone", "Часовой пояс"));
+            i18n_t("Zona Horaria"));
     if (g_page2_data->group_ubicacion)
         adw_preferences_group_set_title(g_page2_data->group_ubicacion,
-            i18n_t("Ubicación", "Location", "Местоположение"));
+            i18n_t("Ubicación"));
     if (g_page2_data->combo_keyboard)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page2_data->combo_keyboard),
-            i18n_t("Idioma del teclado", "Keyboard Language", "Язык клавиатуры"));
+            i18n_t("Idioma del teclado"));
     if (g_page2_data->combo_keymap)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page2_data->combo_keymap),
-            i18n_t("Teclado en terminal", "TTY Keyboard", "Клавиатура в терминале"));
+            i18n_t("Teclado en terminal"));
     if (g_page2_data->combo_timezone) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page2_data->combo_timezone),
-            i18n_t("Región", "Region", "Регион"));
+            i18n_t("Región"));
         adw_action_row_set_subtitle(ADW_ACTION_ROW(g_page2_data->combo_timezone),
-            i18n_t("Selecciona tu región para actualizar la hora",
-                   "Select your region to update the time",
-                   "Выберите регион для обновления времени"));
+            i18n_t("Selecciona tu región para actualizar la hora"));
     }
     if (g_page2_data->combo_locale) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page2_data->combo_locale),
-            i18n_t("País", "Country", "Страна"));
+            i18n_t("País"));
         adw_action_row_set_subtitle(ADW_ACTION_ROW(g_page2_data->combo_locale),
-            i18n_t("Selecciona tu idioma y País",
-                   "Select your language and Country",
-                   "Выберите язык и страну"));
+            i18n_t("Selecciona tu idioma y País"));
     }
     if (g_page2_data->tecla_button_content)
         adw_button_content_set_label(g_page2_data->tecla_button_content,
-            i18n_t("_Probar", "_Test", "_Проверить"));
+            i18n_t("_Probar"));
     if (g_page2_data->tecla_button)
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page2_data->tecla_button),
-            i18n_t("Prueba el teclado si es el correcto",
-                   "Test if the keyboard layout is correct",
-                   "Проверьте правильность раскладки клавиатуры"));
+            i18n_t("Prueba el teclado si es el correcto"));
 }

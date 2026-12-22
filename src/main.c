@@ -11,9 +11,11 @@
 
 // Headers del proyecto
 #include "config.h"
+#include "variables_utils.h"
 #include "window.h"
 #include "carousel.h"
 #include "window_hardware.h"
+#include "window_extras.h"
 #include "page1.h"
 #include "page2.h"
 #include "page3.h"
@@ -43,7 +45,7 @@ static GMenuModel *build_app_menu(void)
     // Sección: Actualizar
     GMenu *section_update = g_menu_new();
     g_menu_append(section_update,
-        i18n_t("Arcris Update", "Arcris Update", "Arcris Update"),
+        i18n_t("Arcris Update"),
         "app.check_updates");
     g_menu_append_section(menu, NULL, G_MENU_MODEL(section_update));
     g_object_unref(section_update);
@@ -67,7 +69,7 @@ static GMenuModel *build_app_menu(void)
     // Sección: Acerca de
     GMenu *section_about = g_menu_new();
     g_menu_append(section_about,
-        i18n_t("Arcris About", "Arcris About", "Arcris About"),
+        i18n_t("Arcris About"),
         "app.about");
     g_menu_append_section(menu, NULL, G_MENU_MODEL(section_about));
     g_object_unref(section_about);
@@ -75,7 +77,7 @@ static GMenuModel *build_app_menu(void)
     // Sección: Salir
     GMenu *section_quit = g_menu_new();
     g_menu_append(section_quit,
-        i18n_t("Salir", "Exit", "Выход"),
+        i18n_t("Salir"),
         "app.quit");
     g_menu_append_section(menu, NULL, G_MENU_MODEL(section_quit));
     g_object_unref(section_quit);
@@ -91,6 +93,15 @@ static void cleanup_application(void)
     if (g_app_carousel_manager) {
         carousel_manager_cleanup(g_app_carousel_manager);
         g_app_carousel_manager = NULL;
+    }
+
+    // Dejar en disco el último estado de la configuración (solo escribe si
+    // cambió desde el último volcado).
+    GError *flush_error = NULL;
+    if (!vars_flush(&flush_error)) {
+        LOG_WARNING("No se pudo escribir variables.sh al cerrar: %s",
+                    flush_error ? flush_error->message : "error desconocido");
+        g_clear_error(&flush_error);
     }
 
     LOG_INFO("Recursos limpiados correctamente");
@@ -167,6 +178,15 @@ static void quit_action(GSimpleAction *action, GVariant *parameter, gpointer use
 // Función principal de activación
 static void activate_cb(GtkApplication *app)
 {
+    // La aplicación es de instancia única: si se lanza de nuevo, "activate"
+    // llega a esta misma instancia. Sin esta comprobación se reconstruía toda
+    // la interfaz encima de la existente (fuga y estado global pisado).
+    GtkWindow *existing_window = gtk_application_get_active_window(app);
+    if (existing_window) {
+        gtk_window_present(existing_window);
+        return;
+    }
+
     LOG_INFO("Iniciando aplicación %s v%s", arcris_get_app_name(), arcris_get_app_version());
 
     // Configurar tema de iconos personalizados para recoloreado automático
@@ -228,6 +248,7 @@ static void activate_cb(GtkApplication *app)
 
     // Inicializar variables de drivers automáticamente (similar a INSTALLATION_TYPE="TERMINAL")
     window_hardware_init_auto_variables();
+    window_extras_init_default_variables();
 
     // Verificar que la inicialización fue exitosa
     if (!g_app_carousel_manager->is_initialized) {

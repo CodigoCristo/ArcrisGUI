@@ -2,19 +2,33 @@
 #include "page9.h"
 #include "page10.h"
 #include "config.h"
+#include "variables_utils.h"
 #include "i18n.h"
 #include <glib/gstdio.h>
 #include <vte/vte.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 // Instancia global
 static Page8Data *g_page8_data = NULL;
 
-// Constantes
-#define CAROUSEL_ADVANCE_INTERVAL 4000 // 4 segundos en milisegundos
+// Cada cuánto se lee el archivo de progreso (ms)
+#define PROGRESS_POLL_INTERVAL 150
+
+// Animación de la barra. Dentro de un paso no se sabe cuánto falta, así que la
+// barra avanza sola hacia el final del paso, cada vez más despacio y sin
+// llegar a él: nunca marca más de lo que el script ha confirmado.
+#define STEP_CREEP_LIMIT      0.9    // parte del tramo del paso que puede recorrer sola
+#define STEP_DEFAULT_SECONDS  30.0   // duración supuesta hasta medir algún paso
+#define BAR_CATCH_UP_SPEED    5.0    // rapidez con que alcanza un salto (1/s)
 
 // Forward declarations
 static gboolean page8_navigate_to_completion(Page8Data *data);
-#define TOTAL_CAROUSEL_IMAGES 4
+static void on_install_script_finished(VteTerminal *terminal, gint status, gpointer user_data);
+static void page8_update_step_label(Page8Data *data);
+static void page8_stop_bar_animation(Page8Data *data);
+
 
 Page8Data* page8_new(void)
 {
@@ -23,13 +37,8 @@ Page8Data* page8_new(void)
     }
 
     Page8Data *data = g_new0(Page8Data, 1);
-    data->carousel_timeout_id = 0;
-    data->current_image_index = 0;
-    data->total_images = TOTAL_CAROUSEL_IMAGES;
-    data->progress_bar_timeout_id = 0;
-    data->is_installing = FALSE;
-    data->carousel_auto_advance = FALSE;
-    data->terminal_visible = FALSE;
+    data->step_titles = g_ptr_array_new_with_free_func(g_free);
+    data->step_rows = g_ptr_array_new();
 
     g_page8_data = data;
     return data;
@@ -37,147 +46,70 @@ Page8Data* page8_new(void)
 
 void page8_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *revealer)
 {
+    (void)builder;
+
     if (g_page8_data) {
         LOG_INFO("Page8 ya está inicializada");
         return;
     }
 
-    LOG_INFO("=== DEBUG: Inicializando página 8 ===");
-    LOG_INFO("DEBUG: carousel = %p, revealer = %p", carousel, revealer);
-
     // Crear builder específico para la página 8
     GtkBuilder *page_builder = gtk_builder_new();
     GError *error = NULL;
-    LOG_INFO("DEBUG: Builder creado, cargando page8.ui...");
 
     if (!gtk_builder_add_from_resource(page_builder, "/org/gtk/arcris/page8.ui", &error)) {
-        LOG_ERROR("DEBUG: Error cargando page8.ui: %s", error ? error->message : "Unknown error");
+        LOG_ERROR("Error cargando page8.ui: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
         g_object_unref(page_builder);
         return;
     }
-    LOG_INFO("DEBUG: page8.ui cargado exitosamente");
 
-    // Crear datos de la página 8
-    LOG_INFO("DEBUG: Creando datos de la página 8...");
-    g_page8_data = page8_new();
-    g_page8_data->carousel = carousel;
-    g_page8_data->revealer = revealer;
-    LOG_INFO("DEBUG: g_page8_data creado = %p", g_page8_data);
+    Page8Data *data = page8_new();
+    data->carousel = carousel;
+    data->revealer = revealer;
 
-    // Obtener el widget principal
-    LOG_INFO("DEBUG: Obteniendo widget principal main_bin...");
-    g_page8_data->main_content = GTK_WIDGET(gtk_builder_get_object(page_builder, "main_bin"));
-    if (!g_page8_data->main_content) {
-        LOG_ERROR("DEBUG: No se pudo obtener main_bin de page8.ui");
+#define OBJ(name) gtk_builder_get_object(page_builder, name)
+    data->main_content   = GTK_WIDGET(OBJ("main_bin"));
+    data->install_title  = GTK_LABEL(OBJ("install_title"));
+    data->step_label     = GTK_LABEL(OBJ("step_label"));
+    data->progress_bar   = GTK_PROGRESS_BAR(OBJ("progress_bar"));
+    data->main_stack     = GTK_STACK(OBJ("main_stack"));
+    data->steps_scroll   = GTK_SCROLLED_WINDOW(OBJ("steps_scroll"));
+    data->steps_list     = GTK_LIST_BOX(OBJ("steps_list"));
+    data->vte_terminal   = VTE_TERMINAL(OBJ("vte_terminal"));
+    data->carousel_info  = GTK_LABEL(OBJ("carousel_info"));
+    data->terminal_button = GTK_TOGGLE_BUTTON(OBJ("terminal_button"));
+    data->terminal_button_content = ADW_BUTTON_CONTENT(OBJ("terminal_button_content"));
+#undef OBJ
+
+    if (!data->main_content || !data->main_stack || !data->terminal_button ||
+        !data->install_title || !data->step_label || !data->progress_bar ||
+        !data->steps_list || !data->vte_terminal) {
+        LOG_ERROR("No se pudieron obtener todos los widgets necesarios de page8.ui");
         g_object_unref(page_builder);
         return;
     }
-    LOG_INFO("DEBUG: main_content obtenido = %p", g_page8_data->main_content);
-
-    // Obtener stack principal y botón de terminal
-    LOG_INFO("DEBUG: Obteniendo widgets principales...");
-    g_page8_data->main_stack = GTK_STACK(gtk_builder_get_object(page_builder, "main_stack"));
-    g_page8_data->terminal_button = GTK_TOGGLE_BUTTON(gtk_builder_get_object(page_builder, "terminal_button"));
-
-    // Obtener widgets del carousel
-    g_page8_data->image_carousel = ADW_CAROUSEL(gtk_builder_get_object(page_builder, "image_carousel"));
-    g_page8_data->carousel_indicators = ADW_CAROUSEL_INDICATOR_LINES(gtk_builder_get_object(page_builder, "carousel_indicators"));
-    LOG_INFO("DEBUG: main_stack = %p, terminal_button = %p, image_carousel = %p",
-             g_page8_data->main_stack, g_page8_data->terminal_button, g_page8_data->image_carousel);
-
-    // Obtener imágenes del carousel
-    g_page8_data->carousel_image1 = GTK_PICTURE(gtk_builder_get_object(page_builder, "carousel_image1"));
-    g_page8_data->carousel_image2 = GTK_PICTURE(gtk_builder_get_object(page_builder, "carousel_image2"));
-    g_page8_data->carousel_image3 = GTK_PICTURE(gtk_builder_get_object(page_builder, "carousel_image3"));
-    g_page8_data->carousel_image4 = GTK_PICTURE(gtk_builder_get_object(page_builder, "carousel_image4"));
-
-    // Configurar las rutas de las imágenes programáticamente
-    LOG_INFO("DEBUG: Configurando rutas de imágenes del carousel...");
-    if (g_page8_data->carousel_image1) {
-        gtk_picture_set_resource(g_page8_data->carousel_image1, "/org/gtk/arcris/carousel-image1.png");
-        LOG_INFO("DEBUG: carousel_image1 configurado");
-    }
-    if (g_page8_data->carousel_image2) {
-        gtk_picture_set_resource(g_page8_data->carousel_image2, "/org/gtk/arcris/carousel-image2.png");
-        LOG_INFO("DEBUG: carousel_image2 configurado");
-    }
-    if (g_page8_data->carousel_image3) {
-        gtk_picture_set_resource(g_page8_data->carousel_image3, "/org/gtk/arcris/carousel-image3.png");
-        LOG_INFO("DEBUG: carousel_image3 configurado");
-    }
-    if (g_page8_data->carousel_image4) {
-        gtk_picture_set_resource(g_page8_data->carousel_image4, "/org/gtk/arcris/carousel-image4.png");
-        LOG_INFO("DEBUG: carousel_image4 configurado");
-    }
-
-    // Configurar aspectos visuales de las imágenes
-    LOG_INFO("DEBUG: Configurando aspectos visuales de las imágenes...");
-    if (g_page8_data->carousel_image1) {
-        gtk_picture_set_can_shrink(g_page8_data->carousel_image1, TRUE);
-        gtk_picture_set_content_fit(g_page8_data->carousel_image1, GTK_CONTENT_FIT_CONTAIN);
-    }
-    if (g_page8_data->carousel_image2) {
-        gtk_picture_set_can_shrink(g_page8_data->carousel_image2, TRUE);
-        gtk_picture_set_content_fit(g_page8_data->carousel_image2, GTK_CONTENT_FIT_CONTAIN);
-    }
-    if (g_page8_data->carousel_image3) {
-        gtk_picture_set_can_shrink(g_page8_data->carousel_image3, TRUE);
-        gtk_picture_set_content_fit(g_page8_data->carousel_image3, GTK_CONTENT_FIT_CONTAIN);
-    }
-    if (g_page8_data->carousel_image4) {
-        gtk_picture_set_can_shrink(g_page8_data->carousel_image4, TRUE);
-        gtk_picture_set_content_fit(g_page8_data->carousel_image4, GTK_CONTENT_FIT_CONTAIN);
-    }
-    LOG_INFO("DEBUG: Aspectos visuales configurados correctamente");
-
-    // Obtener otros widgets
-    g_page8_data->install_title = GTK_LABEL(gtk_builder_get_object(page_builder, "install_title"));
-    g_page8_data->carousel_info = GTK_LABEL(gtk_builder_get_object(page_builder, "carousel_info"));
-    g_page8_data->progress_bar = GTK_PROGRESS_BAR(gtk_builder_get_object(page_builder, "progress_bar"));
-
-    // Obtener widgets de terminal
-    g_page8_data->vte_terminal = VTE_TERMINAL(gtk_builder_get_object(page_builder, "vte_terminal"));
-    g_page8_data->terminal_title = GTK_LABEL(gtk_builder_get_object(page_builder, "terminal_title"));
-    g_page8_data->terminal_info = GTK_LABEL(gtk_builder_get_object(page_builder, "terminal_info"));
-
-    // Verificar que se obtuvieron los widgets principales
-    LOG_INFO("DEBUG: Verificando widgets obtenidos...");
-    if (!g_page8_data->main_stack || !g_page8_data->terminal_button ||
-        !g_page8_data->image_carousel || !g_page8_data->carousel_indicators ||
-        !g_page8_data->install_title || !g_page8_data->progress_bar ||
-        !g_page8_data->vte_terminal) {
-        LOG_ERROR("DEBUG: No se pudieron obtener todos los widgets necesarios de page8.ui");
-        LOG_ERROR("DEBUG: main_stack=%p, terminal_button=%p, image_carousel=%p, progress_bar=%p, vte_terminal=%p",
-                  g_page8_data->main_stack, g_page8_data->terminal_button, g_page8_data->image_carousel,
-                  g_page8_data->progress_bar, g_page8_data->vte_terminal);
-        g_object_unref(page_builder);
-        return;
-    }
-    LOG_INFO("DEBUG: Todos los widgets obtenidos correctamente");
 
     // Agregar la página al carousel principal
-    LOG_INFO("DEBUG: Agregando página al carousel principal...");
-    adw_carousel_append(carousel, g_page8_data->main_content);
-    LOG_INFO("DEBUG: Página agregada al carousel. Total páginas ahora: %u", adw_carousel_get_n_pages(carousel));
+    adw_carousel_append(carousel, data->main_content);
 
-    // Configurar widgets
-    LOG_INFO("DEBUG: Configurando widgets...");
-    page8_setup_widgets(g_page8_data);
+    page8_setup_widgets(data);
+    page8_setup_terminal(data);
 
-    // Configurar terminal
-    LOG_INFO("DEBUG: Configurando terminal...");
-    page8_setup_terminal(g_page8_data);
-
-    // Conectar señales
-    LOG_INFO("DEBUG: Conectando señales...");
-    g_signal_connect(g_page8_data->terminal_button, "toggled",
-                     G_CALLBACK(on_terminal_button_toggled), g_page8_data);
-
-    LOG_INFO("=== DEBUG: page8_init completado exitosamente ===");
+    g_signal_connect(data->terminal_button, "toggled",
+                     G_CALLBACK(on_terminal_button_toggled), data);
 
     g_object_unref(page_builder);
+    page8_update_language();
     LOG_INFO("Página 8 inicializada correctamente");
+}
+
+/* Borra el archivo de progreso y olvida su ruta. */
+static void page8_discard_progress_file(Page8Data *data)
+{
+    if (!data->progress_path) return;
+    g_unlink(data->progress_path);
+    g_clear_pointer(&data->progress_path, g_free);
 }
 
 void page8_cleanup(Page8Data *data)
@@ -186,16 +118,14 @@ void page8_cleanup(Page8Data *data)
 
     LOG_INFO("Limpiando página 8");
 
-    // Detener el timer del carousel
-    page8_stop_carousel_timer(data);
-
-    // Detener el timer del progress bar
-    page8_stop_progress_bar_pulse(data);
-
-    // Detener instalación si está en progreso
+    // Detener instalación si está en progreso (para también el timer)
     page8_stop_installation(data);
+    page8_stop_bar_animation(data);
+    page8_discard_progress_file(data);
 
-    // Liberar memoria
+    g_clear_pointer(&data->step_titles, g_ptr_array_unref);
+    g_clear_pointer(&data->step_rows, g_ptr_array_unref);
+
     g_free(data);
     g_page8_data = NULL;
 
@@ -206,135 +136,353 @@ void page8_setup_widgets(Page8Data *data)
 {
     if (!data) return;
 
-    LOG_INFO("Configurando widgets de página 8");
-
-    // Configurar el carousel para que se pueda navegar manualmente
-    if (data->image_carousel) {
-        adw_carousel_set_allow_mouse_drag(data->image_carousel, TRUE);
-        adw_carousel_set_allow_scroll_wheel(data->image_carousel, TRUE);
-        adw_carousel_set_allow_long_swipes(data->image_carousel, TRUE);
-    }
-
-    // Configurar la barra de progreso (la animación se inicia en page8_start_installation)
-    if (data->progress_bar) {
-        gtk_progress_bar_set_pulse_step(data->progress_bar, 0.1);
-        gtk_progress_bar_set_show_text(data->progress_bar, FALSE);
-        gtk_progress_bar_set_fraction(data->progress_bar, 0.0);
-        gtk_widget_set_visible(GTK_WIDGET(data->progress_bar), TRUE);
-        LOG_INFO("Progress bar configurado correctamente");
-    }
-
-    // Inicializar el stack mostrando el carousel
-    if (data->main_stack) {
-        gtk_stack_set_visible_child_name(data->main_stack, "carousel_page");
-    }
-
-    LOG_INFO("Widgets de página 8 configurados");
+    gtk_progress_bar_set_pulse_step(data->progress_bar, 0.1);
+    gtk_progress_bar_set_fraction(data->progress_bar, 0.0);
+    gtk_stack_set_visible_child_name(data->main_stack, "steps_page");
 }
 
 void page8_load_data(Page8Data *data)
 {
-    if (!data) return;
-
-    LOG_INFO("Cargando datos de página 8");
-
-    // Inicializar estado de instalación
-
-    LOG_INFO("Datos de página 8 cargados");
+    (void)data;
 }
 
-void page8_start_carousel_timer(Page8Data *data)
+/* ---- Lista de pasos ------------------------------------------------------ */
+
+typedef enum {
+    STEP_PENDING,
+    STEP_RUNNING,
+    STEP_DONE,
+    STEP_FAILED
+} StepState;
+
+/* Cambia el indicador de una fila: punto, rueda girando, visto o error. */
+static void step_row_set_state(GtkWidget *row, StepState state)
 {
-    if (!data || !data->carousel_auto_advance) return;
+    GtkStack *indicator = g_object_get_data(G_OBJECT(row), "indicator");
+    if (!indicator) return;
 
-    // Detener timer previo si existe
-    page8_stop_carousel_timer(data);
+    static const char * const pages[] = { "pending", "running", "done", "failed" };
+    gtk_stack_set_visible_child_name(indicator, pages[state]);
 
-    LOG_INFO("Iniciando timer del carousel (intervalo: %d ms)", CAROUSEL_ADVANCE_INTERVAL);
+#if !ADW_CHECK_VERSION(1, 6, 0)
+    // GtkSpinner hay que arrancarlo y pararlo a mano
+    GtkSpinner *spinner = g_object_get_data(G_OBJECT(row), "spinner");
+    if (spinner)
+        gtk_spinner_set_spinning(spinner, state == STEP_RUNNING);
+#endif
 
-    // Crear nuevo timer
-    data->carousel_timeout_id = g_timeout_add(CAROUSEL_ADVANCE_INTERVAL,
-                                            page8_carousel_timeout_callback,
-                                            data);
+    // Los pasos que aún no han empezado se ven atenuados
+    if (state == STEP_PENDING)
+        gtk_widget_add_css_class(row, "dim-label");
+    else
+        gtk_widget_remove_css_class(row, "dim-label");
 }
 
-void page8_stop_carousel_timer(Page8Data *data)
+static GtkWidget *step_row_new(const gchar *title)
 {
-    if (!data || data->carousel_timeout_id == 0) return;
+    GtkWidget *row = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), i18n_t(title));
+    gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), FALSE);
 
-    LOG_INFO("Deteniendo timer del carousel");
+    GtkWidget *indicator = gtk_stack_new();
+    gtk_widget_set_size_request(indicator, 20, 20);
+    gtk_widget_set_valign(indicator, GTK_ALIGN_CENTER);
 
-    g_source_remove(data->carousel_timeout_id);
-    data->carousel_timeout_id = 0;
+    GtkWidget *pending = gtk_label_new("•");
+    gtk_stack_add_named(GTK_STACK(indicator), pending, "pending");
+
+    // AdwSpinner se anima solo siempre que está a la vista, también después
+    // de ocultar y volver a mostrar la lista (GtkSpinner se quedaba parado).
+#if ADW_CHECK_VERSION(1, 6, 0)
+    GtkWidget *spinner = adw_spinner_new();
+#else
+    GtkWidget *spinner = gtk_spinner_new();
+#endif
+    gtk_stack_add_named(GTK_STACK(indicator), spinner, "running");
+
+    GtkWidget *done = gtk_image_new_from_icon_name("object-select-symbolic");
+    gtk_widget_add_css_class(done, "success");
+    gtk_stack_add_named(GTK_STACK(indicator), done, "done");
+
+    GtkWidget *failed = gtk_image_new_from_icon_name("dialog-error-symbolic");
+    gtk_widget_add_css_class(failed, "error");
+    gtk_stack_add_named(GTK_STACK(indicator), failed, "failed");
+
+    adw_action_row_add_prefix(ADW_ACTION_ROW(row), indicator);
+    g_object_set_data(G_OBJECT(row), "indicator", indicator);
+    g_object_set_data(G_OBJECT(row), "spinner", spinner);
+
+    step_row_set_state(row, STEP_PENDING);
+    return row;
 }
 
-// Funciones para animación del progress bar
-static gboolean page8_progress_bar_pulse_callback(gpointer user_data)
+/* Vacía la lista y el estado de pasos (antes de cada instalación). */
+static void page8_reset_steps(Page8Data *data)
+{
+    gtk_list_box_remove_all(data->steps_list);
+    g_ptr_array_set_size(data->step_rows, 0);
+    g_ptr_array_set_size(data->step_titles, 0);
+    data->current_step = 0;
+    data->steps_done = FALSE;
+    data->progress_lines_read = 0;
+    data->shown_fraction = 0.0;
+    data->avg_step_seconds = 0.0;
+    data->steps_timed = 0;
+    data->step_started = g_get_monotonic_time();
+
+    gtk_progress_bar_set_fraction(data->progress_bar, 0.0);
+    page8_update_step_label(data);
+}
+
+/* Porcentaje completado junto a la barra: "30%". Mientras el script no
+ * anuncia sus pasos no hay porcentaje que mostrar. */
+static void page8_update_step_label(Page8Data *data)
+{
+    guint total = data->step_titles->len;
+
+    if (total == 0) {
+        gtk_label_set_text(data->step_label, "");
+        return;
+    }
+
+    // Hacia abajo: no se enseña un porcentaje aún no alcanzado
+    gchar *text = g_strdup_printf("%d%%", (int)(data->shown_fraction * 100.0 + 0.001));
+    if (g_strcmp0(gtk_label_get_text(data->step_label), text) != 0)
+        gtk_label_set_text(data->step_label, text);
+    g_free(text);
+}
+
+/* Fracción a la que debe tender la barra en este instante. */
+static double page8_target_fraction(Page8Data *data, gint64 now)
+{
+    guint total = data->step_rows->len;
+    if (total == 0) return 0.0;
+    if (data->steps_done) return 1.0;
+    if (data->current_step < 1) return 0.0;
+
+    double base = (double)(data->current_step - 1) / total;
+    double span = 1.0 / total;
+    double elapsed = (now - data->step_started) / (double)G_USEC_PER_SEC;
+    double typical = data->avg_step_seconds > 0 ? data->avg_step_seconds : STEP_DEFAULT_SECONDS;
+
+    // Avance propio dentro del paso: rápido al principio y frenando después
+    // (curva que tiende a 1 sin alcanzarlo; no necesita la biblioteca matemática)
+    double x = 2.0 * elapsed / typical;
+    return base + span * STEP_CREEP_LIMIT * (x / (1.0 + x));
+}
+
+/* Un fotograma de la animación de la barra. */
+static gboolean page8_bar_tick(GtkWidget *widget, GdkFrameClock *clock, gpointer user_data)
+{
+    Page8Data *data = page8_get_data();
+    if (!data || data != user_data) return G_SOURCE_REMOVE;
+
+    gint64 now = gdk_frame_clock_get_frame_time(clock);
+    double dt = data->last_frame > 0 ? (now - data->last_frame) / (double)G_USEC_PER_SEC : 0.0;
+    data->last_frame = now;
+
+    // Sin pasos anunciados la barra está en modo de actividad: no tocarla
+    if (data->step_rows->len == 0) return G_SOURCE_CONTINUE;
+
+    double target = page8_target_fraction(data, now);
+    double delta = target - data->shown_fraction;
+    if (delta > 0)
+        data->shown_fraction += delta * MIN(1.0, dt * BAR_CATCH_UP_SPEED);
+    if (target - data->shown_fraction < 0.0005)
+        data->shown_fraction = MAX(data->shown_fraction, target);
+
+    gtk_progress_bar_set_fraction(data->progress_bar, data->shown_fraction);
+    page8_update_step_label(data);
+
+    // Terminada la instalación y con la barra llena, la animación sobra
+    if (data->steps_done && data->shown_fraction >= 1.0) {
+        data->bar_tick_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void page8_start_bar_animation(Page8Data *data)
+{
+    if (data->bar_tick_id != 0) return;
+    data->last_frame = 0;
+    data->bar_tick_id = gtk_widget_add_tick_callback(GTK_WIDGET(data->progress_bar),
+                                                     page8_bar_tick, data, NULL);
+}
+
+static void page8_stop_bar_animation(Page8Data *data)
+{
+    if (data->bar_tick_id == 0) return;
+    gtk_widget_remove_tick_callback(GTK_WIDGET(data->progress_bar), data->bar_tick_id);
+    data->bar_tick_id = 0;
+}
+
+/* Desplaza la lista lo justo para que se vea el paso en curso. */
+static gboolean page8_scroll_to_current_step(gpointer user_data)
+{
+    Page8Data *data = page8_get_data();
+    if (!data || data != user_data || !data->steps_scroll) return G_SOURCE_REMOVE;
+    if (data->current_step < 1 || (guint)data->current_step > data->step_rows->len)
+        return G_SOURCE_REMOVE;
+
+    GtkWidget *row = g_ptr_array_index(data->step_rows, data->current_step - 1);
+    graphene_rect_t bounds;
+    if (!gtk_widget_compute_bounds(row, GTK_WIDGET(data->steps_list), &bounds))
+        return G_SOURCE_REMOVE;
+
+    GtkAdjustment *adj = gtk_scrolled_window_get_vadjustment(data->steps_scroll);
+    double value = gtk_adjustment_get_value(adj);
+    double page = gtk_adjustment_get_page_size(adj);
+    double top = bounds.origin.y, bottom = bounds.origin.y + bounds.size.height;
+
+    // Dejar a la vista también el paso siguiente, si cabe
+    double margin = bounds.size.height;
+    if (top < value)
+        gtk_adjustment_set_value(adj, top);
+    else if (bottom + margin > value + page)
+        gtk_adjustment_set_value(adj, bottom + margin - page);
+
+    return G_SOURCE_REMOVE;
+}
+
+/* El script anunció su lista de pasos. */
+static void page8_set_steps(Page8Data *data, gchar **titles)
+{
+    page8_reset_steps(data);
+
+    for (gchar **title = titles; *title; title++) {
+        if (!**title) continue;
+        GtkWidget *row = step_row_new(*title);
+        gtk_list_box_append(data->steps_list, row);
+        g_ptr_array_add(data->step_rows, row);
+        g_ptr_array_add(data->step_titles, g_strdup(*title));
+    }
+    LOG_INFO("Instalación: %u pasos anunciados", data->step_rows->len);
+}
+
+/* Empieza el paso `step` (1 = primero): los anteriores quedan terminados. */
+static void page8_set_current_step(Page8Data *data, gint step)
+{
+    guint total = data->step_rows->len;
+    if (total == 0 || step < 1) return;
+    if ((guint)step > total) step = (gint)total;
+
+    // Lo que duró el paso anterior afina la velocidad de la barra en este
+    gint64 now = g_get_monotonic_time();
+    if (data->current_step >= 1 && step > data->current_step) {
+        double seconds = (now - data->step_started) / (double)G_USEC_PER_SEC;
+        data->avg_step_seconds = (data->avg_step_seconds * data->steps_timed + seconds)
+                                 / (data->steps_timed + 1);
+        data->steps_timed++;
+    }
+    data->step_started = now;
+
+    data->current_step = step;
+    for (guint i = 0; i < total; i++) {
+        GtkWidget *row = g_ptr_array_index(data->step_rows, i);
+        step_row_set_state(row, (gint)i + 1 < step ? STEP_DONE
+                              : (gint)i + 1 == step ? STEP_RUNNING : STEP_PENDING);
+    }
+
+    // La barra la mueve page8_bar_tick, de forma continua
+    g_idle_add(page8_scroll_to_current_step, data);
+}
+
+/* Todos los pasos terminados. */
+static void page8_set_all_done(Page8Data *data)
+{
+    data->steps_done = TRUE;
+    for (guint i = 0; i < data->step_rows->len; i++)
+        step_row_set_state(g_ptr_array_index(data->step_rows, i), STEP_DONE);
+
+    // page8_bar_tick lleva la barra hasta el 100 %; si ya no hay animación
+    // (o no llegó a haber pasos), se completa aquí directamente.
+    if (data->bar_tick_id == 0 || data->step_rows->len == 0) {
+        data->shown_fraction = 1.0;
+        gtk_progress_bar_set_fraction(data->progress_bar, 1.0);
+        page8_update_step_label(data);
+    }
+}
+
+/* El script falló: se marca el paso en el que estaba. */
+static void page8_mark_current_step_failed(Page8Data *data)
+{
+    if (data->steps_done || data->current_step < 1 ||
+        (guint)data->current_step > data->step_rows->len)
+        return;
+    step_row_set_state(g_ptr_array_index(data->step_rows, data->current_step - 1), STEP_FAILED);
+}
+
+/* Lee del archivo de progreso las líneas nuevas y las aplica. */
+static void page8_read_progress(Page8Data *data)
+{
+    if (!data->progress_path) return;
+
+    gchar *contents = NULL;
+    gsize length = 0;
+    if (!g_file_get_contents(data->progress_path, &contents, &length, NULL))
+        return;
+
+    // Una línea a medio escribir (sin salto final) se deja para la próxima
+    gchar *last_newline = length > 0 ? strrchr(contents, '\n') : NULL;
+    if (!last_newline) {
+        g_free(contents);
+        return;
+    }
+    *last_newline = '\0';
+
+    gchar **lines = g_strsplit(contents, "\n", -1);
+    guint n_lines = g_strv_length(lines);
+
+    for (guint i = data->progress_lines_read; i < n_lines; i++) {
+        const gchar *line = lines[i];
+
+        if (g_str_has_prefix(line, "STEPS|")) {
+            gchar **titles = g_strsplit(line + strlen("STEPS|"), "|", -1);
+            page8_set_steps(data, titles);
+            g_strfreev(titles);
+        } else if (g_str_has_prefix(line, "STEP|")) {
+            page8_set_current_step(data, atoi(line + strlen("STEP|")));
+        } else if (g_strcmp0(line, "DONE") == 0) {
+            page8_set_all_done(data);
+        }
+    }
+    data->progress_lines_read = n_lines;
+
+    g_strfreev(lines);
+    g_free(contents);
+}
+
+/* Timer de la instalación: lee el progreso y, mientras el script no haya
+ * anunciado sus pasos, mantiene la barra en modo de actividad. */
+static gboolean page8_progress_tick(gpointer user_data)
 {
     Page8Data *data = (Page8Data*)user_data;
     if (!data || !data->progress_bar) return G_SOURCE_REMOVE;
 
-    gtk_progress_bar_pulse(data->progress_bar);
+    page8_read_progress(data);
+
+    if (data->step_rows->len == 0)
+        gtk_progress_bar_pulse(data->progress_bar);
+
     return G_SOURCE_CONTINUE;
 }
 
-void page8_start_progress_bar_pulse(Page8Data *data)
+static void page8_start_progress_timer(Page8Data *data)
 {
-    if (!data || !data->progress_bar) return;
-
-    // Detener timer previo si existe
-    page8_stop_progress_bar_pulse(data);
-
-    LOG_INFO("Iniciando animación del progress bar con pulse");
-
-    // Configurar el paso del pulse
-    gtk_progress_bar_set_pulse_step(data->progress_bar, 0.1);
-
-    // Crear timer para el pulse cada 100ms
-    data->progress_bar_timeout_id = g_timeout_add(100,
-                                                 page8_progress_bar_pulse_callback,
-                                                 data);
+    if (data->progress_bar_timeout_id != 0) return;
+    data->progress_bar_timeout_id = g_timeout_add(PROGRESS_POLL_INTERVAL,
+                                                  page8_progress_tick, data);
 }
 
-void page8_stop_progress_bar_pulse(Page8Data *data)
+static void page8_stop_progress_timer(Page8Data *data)
 {
-    if (!data || data->progress_bar_timeout_id == 0) return;
-
-    LOG_INFO("Deteniendo animación del progress bar");
-
+    if (data->progress_bar_timeout_id == 0) return;
     g_source_remove(data->progress_bar_timeout_id);
     data->progress_bar_timeout_id = 0;
 }
 
-gboolean page8_carousel_timeout_callback(gpointer user_data)
-{
-    Page8Data *data = (Page8Data*)user_data;
-    if (!data || !data->carousel_auto_advance) {
-        return G_SOURCE_REMOVE;
-    }
-
-    page8_advance_carousel(data);
-
-    // Continuar el timer
-    return G_SOURCE_CONTINUE;
-}
-
-void page8_advance_carousel(Page8Data *data)
-{
-    if (!data || !data->image_carousel) return;
-
-    // Avanzar al siguiente índice
-    data->current_image_index = (data->current_image_index + 1) % data->total_images;
-
-    LOG_INFO("Avanzando carousel a imagen %d de %d",
-             data->current_image_index + 1, data->total_images);
-
-    // Animar el carousel a la siguiente página
-    GtkWidget *page = adw_carousel_get_nth_page(data->image_carousel, data->current_image_index);
-    if (page) {
-        adw_carousel_scroll_to(data->image_carousel, page, TRUE);
-    }
-}
+/* ---- Instalación --------------------------------------------------------- */
 
 void page8_start_installation(Page8Data *data)
 {
@@ -343,51 +491,36 @@ void page8_start_installation(Page8Data *data)
     LOG_INFO("Iniciando proceso de instalación");
 
     data->is_installing = TRUE;
+    page8_reset_steps(data);
 
-    // Iniciar el carousel automático
-    data->carousel_auto_advance = TRUE;
-    page8_start_carousel_timer(data);
+    // Archivo donde el script irá anotando su avance
+    page8_discard_progress_file(data);
+    data->progress_path = g_strdup_printf("%s/arcris-progress-%d.txt",
+                                          g_get_tmp_dir(), (int)getpid());
+    if (!g_file_set_contents(data->progress_path, "", 0, NULL))
+        LOG_WARNING("No se pudo crear el archivo de progreso %s", data->progress_path);
 
-    // Iniciar animación de la barra de progreso
-    page8_start_progress_bar_pulse(data);
-
-    // Iniciar instalación automáticamente
+    page8_start_progress_timer(data);
+    page8_start_bar_animation(data);
 
     // Ejecutar script de instalación en la terminal VTE
     page8_execute_install_script(data);
-
-    LOG_INFO("Instalación iniciada - carousel automático activado");
 }
 
 void page8_stop_installation(Page8Data *data)
 {
     if (!data) return;
 
-    LOG_INFO("Deteniendo proceso de instalación");
-
     data->is_installing = FALSE;
-
-    // Detener el carousel automático
-    data->carousel_auto_advance = FALSE;
-    page8_stop_carousel_timer(data);
-
-    // Detener la animación del progress bar
-    page8_stop_progress_bar_pulse(data);
-
-    // Instalación completada
-
-    LOG_INFO("Instalación detenida");
+    page8_stop_progress_timer(data);
 }
 
-
+/* ---- Terminal (registro detallado) --------------------------------------- */
 
 void page8_setup_terminal(Page8Data *data)
 {
     if (!data || !data->vte_terminal) return;
 
-    LOG_INFO("Configurando terminal VTE");
-
-    // Configurar el terminal VTE
     vte_terminal_set_scrollback_lines(data->vte_terminal, 1000);
     vte_terminal_set_scroll_on_output(data->vte_terminal, TRUE);
     vte_terminal_set_scroll_on_keystroke(data->vte_terminal, TRUE);
@@ -404,52 +537,38 @@ void page8_setup_terminal(Page8Data *data)
     vte_terminal_set_font(data->vte_terminal, font_desc);
     pango_font_description_free(font_desc);
 
-    // Mostrar mensaje inicial en la terminal
-    page8_terminal_output(data, "=== Terminal de Instalación de Arcris Linux ===\n");
-    page8_terminal_output(data, "Preparando instalación del sistema...\n\n");
-
-    LOG_INFO("Terminal VTE configurada correctamente");
+    page8_terminal_output(data, "=== Terminal de Instalación de Arcris Linux ===\r\n");
+    page8_terminal_output(data, "Preparando instalación del sistema...\r\n\r\n");
 }
 
-void page8_toggle_terminal(Page8Data *data)
+/* Texto del botón según lo que se esté viendo */
+static void page8_update_terminal_button(Page8Data *data)
 {
-    if (!data || !data->main_stack) return;
-
-    data->terminal_visible = !data->terminal_visible;
-
-    if (data->terminal_visible) {
-        page8_show_terminal(data);
-    } else {
-        page8_show_carousel(data);
-    }
+    if (!data->terminal_button_content) return;
+    adw_button_content_set_label(data->terminal_button_content,
+        data->terminal_visible ? i18n_t("Ver lista de pasos")
+                               : i18n_t("Ver registro detallado"));
+    adw_button_content_set_icon_name(data->terminal_button_content,
+        data->terminal_visible ? "view-list-symbolic" : "utilities-terminal-symbolic");
 }
 
 void page8_show_terminal(Page8Data *data)
 {
     if (!data || !data->main_stack) return;
 
-    LOG_INFO("Mostrando terminal VTE");
-
     gtk_stack_set_visible_child_name(data->main_stack, "terminal_page");
     data->terminal_visible = TRUE;
-
-    // Detener el carousel automático cuando se muestra la terminal
-    page8_stop_carousel_timer(data);
+    page8_update_terminal_button(data);
 }
 
-void page8_show_carousel(Page8Data *data)
+void page8_show_steps(Page8Data *data)
 {
     if (!data || !data->main_stack) return;
 
-    LOG_INFO("Mostrando carousel de imágenes");
-
-    gtk_stack_set_visible_child_name(data->main_stack, "carousel_page");
+    gtk_stack_set_visible_child_name(data->main_stack, "steps_page");
     data->terminal_visible = FALSE;
-
-    // Reanudar el carousel automático cuando se muestra el carousel
-    if (data->is_installing && data->carousel_auto_advance) {
-        page8_start_carousel_timer(data);
-    }
+    page8_update_terminal_button(data);
+    g_idle_add(page8_scroll_to_current_step, data);
 }
 
 void page8_terminal_output(Page8Data *data, const gchar *text)
@@ -460,10 +579,58 @@ void page8_terminal_output(Page8Data *data, const gchar *text)
     vte_terminal_feed(data->vte_terminal, text, -1);
 }
 
+// La instalación no pudo arrancar o terminó con error: parar animaciones y
+// llevar al usuario a la página de error.
+static void page8_handle_install_failure(Page8Data *data)
+{
+    if (!data) return;
+
+    // Una última lectura por si el script alcanzó a anotar algo más
+    page8_read_progress(data);
+    page8_stop_installation(data);
+    page8_stop_bar_animation(data);
+    page8_mark_current_step_failed(data);
+
+    GtkWidget *page10_widget = page10_get_widget();
+    if (page10_widget && data->carousel)
+        adw_carousel_scroll_to(data->carousel, page10_widget, TRUE);
+}
+
+// Resultado del lanzamiento del script. Si falla (p. ej. falta
+// /usr/bin/script) nunca llegará "child-exited", así que hay que tratarlo aquí
+// o la interfaz se quedaría esperando para siempre.
+static void on_install_script_spawned(VteTerminal *terminal, GPid pid,
+                                      GError *error, gpointer user_data)
+{
+    (void)terminal;
+
+    if (!error) {
+        LOG_INFO("Script de instalación lanzado en VTE (pid %d)", (int)pid);
+        return;
+    }
+
+    LOG_ERROR("Error ejecutando script de instalación: %s", error->message);
+
+    // user_data solo se usa si la página sigue viva
+    Page8Data *data = page8_get_data();
+    if (!data || data != user_data) return;
+
+    g_signal_handlers_disconnect_by_func(data->vte_terminal,
+                                         on_install_script_finished, data);
+    page8_terminal_output(data, "ERROR: No se pudo ejecutar el script de instalación\r\n");
+    page8_handle_install_failure(data);
+}
+
 // Callback para cuando el script de instalación termine
 static void on_install_script_finished(VteTerminal *terminal, gint status, gpointer user_data)
 {
     Page8Data *data = (Page8Data*)user_data;
+
+    // La instalación ha terminado, bien o mal: leer lo último que anotó el
+    // script y parar el timer, que seguiría despertando el bucle principal
+    // durante toda la página final.
+    page8_read_progress(data);
+    page8_stop_installation(data);
 
     LOG_INFO("=== DEBUG: CALLBACK on_install_script_finished EJECUTADO ===");
     LOG_INFO("DEBUG: terminal=%p, status=%d, user_data=%p", terminal, status, user_data);
@@ -471,6 +638,7 @@ static void on_install_script_finished(VteTerminal *terminal, gint status, gpoin
     LOG_INFO("Script de instalación terminado con estado: %d", status);
 
     if (status == 0) {
+        page8_set_all_done(data);
         LOG_INFO("=== DEBUG: Script terminado exitosamente ===");
         LOG_INFO("Instalación completada exitosamente - navegando a página 9");
         LOG_INFO("DEBUG: Programando timeout de 1 segundo para navegación...");
@@ -480,12 +648,7 @@ static void on_install_script_finished(VteTerminal *terminal, gint status, gpoin
         LOG_INFO("DEBUG: Timeout programado con ID: %u", timeout_id);
     } else {
         LOG_ERROR("Script de instalación falló con código: %d", status);
-        page8_stop_carousel_timer(data);
-        page8_stop_progress_bar_pulse(data);
-        GtkWidget *page10_widget = page10_get_widget();
-        if (page10_widget && data->carousel) {
-            adw_carousel_scroll_to(data->carousel, page10_widget, TRUE);
-        }
+        page8_handle_install_failure(data);
     }
 
     // Desconectar la señal para evitar múltiples llamadas
@@ -547,59 +710,86 @@ void page8_execute_install_script(Page8Data *data)
     LOG_INFO("Ejecutando script de instalación en terminal VTE");
 
     // Ruta al script de instalación
-    gchar *script_path = g_build_filename(g_get_current_dir(), "data", "bash", "install.sh", NULL);
+    gchar *current_dir = g_get_current_dir();
+    gchar *script_path = g_build_filename(current_dir, "data", "bash", "install.sh", NULL);
+    g_free(current_dir);
 
     LOG_INFO("Ruta del script: %s", script_path);
 
     // Verificar que el script existe
     if (!g_file_test(script_path, G_FILE_TEST_EXISTS)) {
         LOG_ERROR("Script de instalación no encontrado: %s", script_path);
-        page8_terminal_output(data, "ERROR: Script de instalación no encontrado\n");
+        page8_terminal_output(data, "ERROR: Script de instalación no encontrado\r\n");
         g_free(script_path);
+        page8_handle_install_failure(data);
         return;
     }
 
-    // Hacer el script ejecutable
-    gchar *chmod_command = g_strdup_printf("chmod +x %s", script_path);
-    if (system(chmod_command) != 0) {
+    // Volcar a disco la configuración elegida. Durante toda la sesión vive
+    // en memoria; este es el momento en que install.sh va a leerla.
+    GError *flush_error = NULL;
+    if (!vars_flush(&flush_error)) {
+        LOG_ERROR("No se pudo escribir variables.sh: %s",
+                  flush_error ? flush_error->message : "error desconocido");
+        g_clear_error(&flush_error);
+        page8_terminal_output(data, "ERROR: No se pudo guardar la configuración (variables.sh)\r\n");
+        g_free(script_path);
+        page8_handle_install_failure(data);
+        return;
+    }
+
+    // Hacer el script ejecutable (sin lanzar una shell)
+    if (g_chmod(script_path, 0755) != 0) {
         LOG_WARNING("No se pudo hacer ejecutable el script");
     }
-    g_free(chmod_command);
 
     // Preparar argumentos para ejecutar el script
     // --return: propagar el exit code del comando interno
+    // La ruta va entrecomillada: un directorio con espacios rompía "bash %s".
+    gchar *quoted_script = g_shell_quote(script_path);
+    gchar *inner_command = g_strdup_printf("bash %s", quoted_script);
+    gchar *log_path = g_build_filename(g_get_home_dir(), "install.log", NULL);
+    g_free(quoted_script);
+
     gchar *argv[] = {
         "/usr/bin/script",
         "--return",
         "-q",
         "-c",
-        g_strdup_printf("bash %s", script_path),
-        g_strdup_printf("%s/install.log", g_get_home_dir()),
+        inner_command,
+        log_path,
         NULL
     };
 
-    // Variables de entorno
+    // Variables de entorno. ARCRIS_PROGRESS_FILE es el archivo donde el script
+    // anota su avance; ARCRIS_STEP_SECONDS solo se pasa si está definida (la
+    // usa el script de simulación para acortar los pasos en pruebas).
+    gchar *progress_env = g_strdup_printf("ARCRIS_PROGRESS_FILE=%s",
+                                          data->progress_path ? data->progress_path : "");
+    const gchar *step_seconds = g_getenv("ARCRIS_STEP_SECONDS");
+    gchar *step_env = step_seconds ? g_strdup_printf("ARCRIS_STEP_SECONDS=%s", step_seconds) : NULL;
     gchar *envp[] = {
         "TERM=xterm-256color",
         "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        progress_env,
+        step_env,   // NULL si no está definida: termina ahí la lista
         NULL
     };
 
-    // Conectar señal para detectar cuando el proceso termine
-    LOG_INFO("DEBUG: Conectando señal 'child-exited' para detectar fin del script");
-    LOG_INFO("DEBUG: vte_terminal=%p, callback=%p, data=%p",
-             data->vte_terminal, on_install_script_finished, data);
+    // Conectar señal para detectar cuando el proceso termine (una sola vez)
+    g_signal_handlers_disconnect_by_func(data->vte_terminal,
+                                         on_install_script_finished, data);
     g_signal_connect(data->vte_terminal, "child-exited",
                      G_CALLBACK(on_install_script_finished), data);
-    LOG_INFO("DEBUG: Señal 'child-exited' conectada exitosamente");
 
-    // Ejecutar el script en la terminal VTE
-    GError *error = NULL;
+    // Ejecutar el script en la terminal VTE. El resultado del lanzamiento
+    // llega por callback: vte_terminal_spawn_async no devuelve ningún error
+    // de forma síncrona.
     vte_terminal_spawn_async(
         data->vte_terminal,
         VTE_PTY_DEFAULT,
         NULL,                    // working directory (usar actual)
-        argv,                    // argumentos
+        argv,                    // argumentos (VTE los copia)
         envp,                    // variables de entorno
         G_SPAWN_DEFAULT,         // flags
         NULL,                    // child setup function
@@ -607,21 +797,16 @@ void page8_execute_install_script(Page8Data *data)
         NULL,                    // child setup data destroy
         -1,                      // timeout
         NULL,                    // cancellable
-        NULL,                    // callback
-        NULL                     // user data
+        on_install_script_spawned,
+        data
     );
 
-    if (error) {
-        LOG_ERROR("Error ejecutando script de instalación: %s", error->message);
-        page8_terminal_output(data, "ERROR: No se pudo ejecutar el script de instalación\n");
-        g_error_free(error);
-    } else {
-        LOG_INFO("Script de instalación ejecutado correctamente en VTE");
-        LOG_INFO("DEBUG: Script iniciado - esperando señal 'child-exited' al terminar");
-        page8_terminal_output(data, "Ejecutando script de instalación...\n");
-        page8_terminal_output(data, "DEBUG: Script iniciado - se detectará automáticamente cuando termine\n");
-    }
+    page8_terminal_output(data, "Ejecutando script de instalación...\r\n");
 
+    g_free(progress_env);
+    g_free(step_env);
+    g_free(inner_command);
+    g_free(log_path);
     g_free(script_path);
 }
 
@@ -630,37 +815,20 @@ void on_terminal_button_toggled(GtkToggleButton *button, gpointer user_data)
     Page8Data *data = (Page8Data*)user_data;
     if (!data) return;
 
-    gboolean is_active = gtk_toggle_button_get_active(button);
-
-    LOG_INFO("Botón de terminal %s", is_active ? "activado" : "desactivado");
-
-    if (is_active) {
+    if (gtk_toggle_button_get_active(button))
         page8_show_terminal(data);
-    } else {
-        page8_show_carousel(data);
-    }
+    else
+        page8_show_steps(data);
 }
 
 void page8_on_page_shown(void)
 {
     LOG_INFO("Página 8 mostrada");
-
-    Page8Data *data = page8_get_data();
-    if (data) {
-        // Cargar datos si es necesario
-        page8_load_data(data);
-    }
 }
 
 void page8_on_page_hidden(void)
 {
     LOG_INFO("Página 8 ocultada");
-
-    Page8Data *data = page8_get_data();
-    if (data) {
-        // Detener el carousel cuando se oculta la página
-        page8_stop_carousel_timer(data);
-    }
 }
 
 GtkWidget* page8_get_widget(void)
@@ -684,24 +852,20 @@ Page8Data* page8_get_data(void)
 
 void page8_update_language(void)
 {
-    if (!g_page8_data) return;
+    Page8Data *data = g_page8_data;
+    if (!data) return;
 
-    if (g_page8_data->terminal_button)
-        gtk_widget_set_tooltip_text(GTK_WIDGET(g_page8_data->terminal_button),
-            i18n_t("Mostrar/Ocultar Terminal",
-                   "Show/Hide Terminal",
-                   "Показать/Скрыть терминал"));
-    if (g_page8_data->install_title)
-        gtk_label_set_text(g_page8_data->install_title,
-            i18n_t("Instalando Arch Linux", "Installing Arch Linux", "Установка Arch Linux"));
-    if (g_page8_data->carousel_info)
-        gtk_label_set_text(g_page8_data->carousel_info,
-            i18n_t("Esto puede demorar varios minutos, dependiendo de su conexión a Internet, por favor, espere...",
-                   "This may take several minutes depending on your internet connection, please wait...",
-                   "Это может занять несколько минут в зависимости от вашего интернет-соединения, пожалуйста, подождите..."));
-    if (g_page8_data->terminal_info)
-        gtk_label_set_text(g_page8_data->terminal_info,
-            i18n_t("Aquí se muestra la salida detallada del proceso de instalación",
-                   "This shows the detailed output of the installation process",
-                   "Здесь отображается подробный вывод процесса установки"));
+    if (data->install_title)
+        gtk_label_set_text(data->install_title, i18n_t("Instalando Arch Linux"));
+    if (data->carousel_info)
+        gtk_label_set_text(data->carousel_info,
+            i18n_t("Esto puede demorar varios minutos, dependiendo de su conexión a Internet, por favor, espere..."));
+
+    // Títulos de los pasos y paso actual
+    for (guint i = 0; data->step_rows && i < data->step_rows->len; i++)
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_ptr_array_index(data->step_rows, i)),
+                                      i18n_t(g_ptr_array_index(data->step_titles, i)));
+    if (data->step_label)
+        page8_update_step_label(data);
+    page8_update_terminal_button(data);
 }

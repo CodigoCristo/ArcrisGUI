@@ -157,14 +157,24 @@ gchar* arcris_get_app_info_string(void)
 }
 
 // Función para verificar si el entorno soporta una funcionalidad
+// TRUE si el programa está en el PATH (g_find_program_in_path devuelve una
+// cadena nueva que hay que liberar; antes se perdía en cada llamada).
+static gboolean program_exists(const char *program)
+{
+    gchar *path = g_find_program_in_path(program);
+    gboolean found = (path != NULL);
+    g_free(path);
+    return found;
+}
+
 gboolean arcris_check_environment_support(const char* feature)
 {
     if (g_strcmp0(feature, "gnome") == 0) {
-        return (g_find_program_in_path("gnome-control-center") != NULL);
+        return program_exists("gnome-control-center");
     } else if (g_strcmp0(feature, "kde") == 0) {
-        return (g_find_program_in_path("systemsettings5") != NULL);
+        return program_exists("systemsettings5");
     } else if (g_strcmp0(feature, "xfce") == 0) {
-        return (g_find_program_in_path("xfce4-keyboard-settings") != NULL);
+        return program_exists("xfce4-keyboard-settings");
     }
     
     return FALSE;

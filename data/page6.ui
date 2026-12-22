@@ -12,7 +12,7 @@
         <property name="maximum-size">500</property>
         <property name="tightening-threshold">400</property>
         <property name="margin-bottom">24</property>
-        <property name="margin-top">24</property>
+        <property name="margin-top">0</property>
         <property name="margin-start">24</property>
         <property name="margin-end">24</property>
         <property name="halign">center</property>
@@ -42,10 +42,28 @@
             <child>
               <object class="AdwActionRow" id="drivers_row">
                 <property name="title">Drivers</property>
-                <property name="subtitle">Módulos de video, sonido, wifi, Bluetooth</property>
+                <property name="subtitle">Módulos de video, Sonido, Wifi y Bluetooth</property>
                 <property name="activatable">false</property>
                 <child type="suffix">
                   <object class="GtkButton" id="driver_hardware_button">
+                    <property name="icon-name">tab-new</property>
+                    <property name="valign">center</property>
+                    <property name="margin-end">30</property>
+                    <style>
+                      <class name="flat"/>
+                    </style>
+                  </object>
+                </child>
+              </object>
+            </child>
+
+            <child>
+              <object class="AdwActionRow" id="extras_row">
+                <property name="title">Extras</property>
+                <property name="subtitle">Bootloader, Shell, Gestor de inicio y Herramientas</property>
+                <property name="activatable">false</property>
+                <child type="suffix">
+                  <object class="GtkButton" id="extras_button">
                     <property name="icon-name">tab-new</property>
                     <property name="valign">center</property>
                     <property name="margin-end">30</property>
@@ -76,16 +94,15 @@
             </child>
 
             <child>
-              <object class="AdwSwitchRow" id="essential_apps_switch">
+              <object class="AdwActionRow" id="essential_apps_row">
                 <property name="title">Aplicaciones base</property>
-                <property name="subtitle">Sistemas de archivos, shell, códecs, etc</property>
-                <property name="active">false</property>
+                <property name="subtitle">Sistemas de archivos, Compresión y Códecs</property>
                 <property name="activatable">false</property>
                 <child type="suffix">
                   <object class="GtkButton" id="essential_apps_button">
-                    <property name="icon-name">go-next-symbolic</property>
+                    <property name="icon-name">tab-new</property>
                     <property name="valign">center</property>
-                    <property name="sensitive">false</property>
+                    <property name="margin-end">30</property>
                     <style>
                       <class name="flat"/>
                     </style>

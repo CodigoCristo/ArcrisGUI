@@ -16,6 +16,9 @@ typedef struct _Page7Data Page7Data;
 
 
 
+// Máximo de páginas para las que se recuerda el estado de navegación
+#define CAROUSEL_NAV_MAX_PAGES 16
+
 // Estructura principal del manager del carousel
 typedef struct {
     AdwCarousel *carousel;
@@ -34,6 +37,11 @@ typedef struct {
 
 
     
+    // Estado del botón "Siguiente" con el que se dejó cada página (para las
+    // páginas que lo gestionan ellas mismas, como la de personalización).
+    gboolean next_state_known[CAROUSEL_NAV_MAX_PAGES];
+    gboolean next_state[CAROUSEL_NAV_MAX_PAGES];
+
     // Estado del carousel
     guint current_page;
     guint total_pages;

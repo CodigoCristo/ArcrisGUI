@@ -7,56 +7,37 @@ static WindowDiskData *g_window_disk = NULL;
 
 /* ── helpers ────────────────────────────────────────────────────────────── */
 
-/* Lee el valor de una variable del archivo variables.sh.
- * Retorna cadena recién allocada o NULL si no existe. */
+/* TRUE mientras window_disk_load_from_variables aplica valores a los widgets:
+ * los handlers no deben guardar un estado a medio cargar. */
+static gboolean g_disk_loading = FALSE;
+
+/* Guardado diferido (slider y contraseña): id del timeout pendiente */
+static guint g_disk_save_timeout_id = 0;
+
+/* Lee el valor de una variable del archivo variables.sh (ya sin comillas ni
+ * escapes de bash). Retorna cadena recién allocada o NULL si no existe. */
 static gchar *disk_read_var(const gchar *name)
 {
-    gchar *content = NULL;
-    if (!g_file_get_contents(VARIABLES_FILE_PATH, &content, NULL, NULL))
-        return NULL;
-
-    gchar **lines = g_strsplit(content, "\n", -1);
-    g_free(content);
-
-    gsize needle_len = strlen(name);
-    gchar *result = NULL;
-
-    for (int i = 0; lines[i]; i++) {
-        if (g_str_has_prefix(lines[i], name) && lines[i][needle_len] == '=') {
-            const gchar *val = lines[i] + needle_len + 1;
-            if (val[0] == '"') {
-                gchar *tmp = g_strdup(val + 1);
-                gsize len = strlen(tmp);
-                if (len > 0 && tmp[len - 1] == '"')
-                    tmp[len - 1] = '\0';
-                result = tmp;
-            } else {
-                result = g_strdup(val);
-            }
-            break;
-        }
-    }
-
-    g_strfreev(lines);
-    return result;
+    return vars_get(name);
 }
 
-/* Obtiene el tamaño del disco en bytes usando lsblk */
+/* Obtiene el tamaño del disco en bytes desde sysfs (sectores de 512 bytes),
+ * sin lanzar ningún proceso. */
 static guint64 disk_get_size_bytes(const gchar *disk_path)
 {
     if (!disk_path || disk_path[0] == '\0') return 0;
 
-    gchar *command = g_strdup_printf("lsblk -b -d -n -o SIZE %s", disk_path);
-    gchar *output = NULL;
+    gchar *name = g_path_get_basename(disk_path);
+    gchar *sys_path = g_strdup_printf("/sys/class/block/%s/size", name);
+    gchar *contents = NULL;
     guint64 result = 0;
 
-    if (g_spawn_command_line_sync(command, &output, NULL, NULL, NULL) && output) {
-        g_strstrip(output);
-        result = g_ascii_strtoull(output, NULL, 10);
-        g_free(output);
-    }
+    if (g_file_get_contents(sys_path, &contents, NULL, NULL))
+        result = g_ascii_strtoull(contents, NULL, 10) * 512ULL;
 
-    g_free(command);
+    g_free(contents);
+    g_free(sys_path);
+    g_free(name);
     return result;
 }
 
@@ -386,8 +367,16 @@ void window_disk_load_from_variables(WindowDiskData *data)
 {
     if (!data || !data->is_initialized) return;
 
+    /* Una sola lectura del archivo para todas las variables */
+    GHashTable *vars = vars_load_all();
+    if (!vars) return;
+
+    /* Los set_active/set_value de abajo disparan los handlers de la ventana;
+     * mientras se carga no deben reescribir variables.sh. */
+    g_disk_loading = TRUE;
+
     /* Sistema de archivos */
-    gchar *fs = disk_read_var("FILESYSTEM_TYPE");
+    const gchar *fs = g_hash_table_lookup(vars, "FILESYSTEM_TYPE");
     if (fs) {
         if (g_strcmp0(fs, "btrfs") == 0 && data->btrfs_radio)
             gtk_check_button_set_active(data->btrfs_radio, TRUE);
@@ -395,15 +384,13 @@ void window_disk_load_from_variables(WindowDiskData *data)
             gtk_check_button_set_active(data->xfs_radio, TRUE);
         else if (data->ext4_radio)
             gtk_check_button_set_active(data->ext4_radio, TRUE);
-        g_free(fs);
     }
 
     /* Aplicar restricciones de home según filesystem cargado */
     update_filesystem_home_constraints(data);
 
-    /* Directorio personal — el signal toggled dispara update_home_partition_sensitivity
-     * que ya calcula el tamaño del disco y configura el slider correctamente */
-    gchar *home = disk_read_var("HOME_PARTITION");
+    /* Directorio personal */
+    const gchar *home = g_hash_table_lookup(vars, "HOME_PARTITION");
     gboolean loaded_partition = FALSE;
     if (home) {
         if (g_strcmp0(home, "subvolume") == 0 && data->home_subvolume_radio)
@@ -413,27 +400,10 @@ void window_disk_load_from_variables(WindowDiskData *data)
             loaded_partition = TRUE;
         } else if (data->home_no_radio)
             gtk_check_button_set_active(data->home_no_radio, TRUE);
-        g_free(home);
-    }
-
-    /* Tamaño raíz — solo aplicar si el modo es partición, disk_total_gb ya fue
-     * calculado por el signal, y el valor guardado cabe en el rango real del disco */
-    if (loaded_partition && data->root_size_scale && data->disk_total_gb > 0) {
-        gchar *root_size = disk_read_var("ROOT_SIZE");
-        if (root_size) {
-            int val = atoi(root_size);
-            int min_root = (data->disk_total_gb <= 30) ? (int)(data->disk_total_gb / 2) : 30;
-            int max_root = (int)(data->disk_total_gb - 1);
-            if (val >= min_root && val <= max_root) {
-                gtk_range_set_value(GTK_RANGE(data->root_size_scale), (gdouble)val);
-                update_root_size_labels(data, val);
-            }
-            g_free(root_size);
-        }
     }
 
     /* Tipo de swap */
-    gchar *swap = disk_read_var("SWAP_TYPE");
+    const gchar *swap = g_hash_table_lookup(vars, "SWAP_TYPE");
     if (swap) {
         if (g_strcmp0(swap, "half") == 0 && data->swap_half_radio)
             gtk_check_button_set_active(data->swap_half_radio, TRUE);
@@ -445,11 +415,10 @@ void window_disk_load_from_variables(WindowDiskData *data)
             gtk_check_button_set_active(data->swap_disabled_radio, TRUE);
         else if (data->swap_none_radio)
             gtk_check_button_set_active(data->swap_none_radio, TRUE);
-        g_free(swap);
     }
 
     /* Tamaño swap personalizado */
-    gchar *swap_custom = disk_read_var("SWAP_CUSTOM_SIZE");
+    const gchar *swap_custom = g_hash_table_lookup(vars, "SWAP_CUSTOM_SIZE");
     if (swap_custom && data->swap_size_label) {
         int val = atoi(swap_custom);
         if (val < 1) val = 1;
@@ -457,13 +426,11 @@ void window_disk_load_from_variables(WindowDiskData *data)
         gchar *text = g_strdup_printf("%d GB", val);
         gtk_label_set_text(data->swap_size_label, text);
         g_free(text);
-        g_free(swap_custom);
     }
 
     /* Cifrado */
-    gchar *enc = disk_read_var("ENCRYPTION");
-    gboolean enc_active = (g_strcmp0(enc, "true") == 0);
-    g_free(enc);
+    gboolean enc_active =
+        (g_strcmp0(g_hash_table_lookup(vars, "ENCRYPTION"), "true") == 0);
     if (data->encryption_switch)
         gtk_switch_set_active(data->encryption_switch, enc_active);
     if (data->encryption_expander) {
@@ -472,18 +439,36 @@ void window_disk_load_from_variables(WindowDiskData *data)
             adw_expander_row_set_expanded(data->encryption_expander, FALSE);
     }
     if (enc_active) {
-        gchar *key = disk_read_var("ENCRYPTION_KEY");
+        const gchar *key = g_hash_table_lookup(vars, "ENCRYPTION_KEY");
         if (key && data->encryption_password_entry) {
             gtk_editable_set_text(GTK_EDITABLE(data->encryption_password_entry), key);
             if (data->encryption_confirm_entry)
                 gtk_editable_set_text(GTK_EDITABLE(data->encryption_confirm_entry), key);
         }
-        g_free(key);
     }
 
     update_home_partition_sensitivity(data);
     update_swap_custom_sensitivity(data);
     update_encryption_sensitivity(data);
+
+    /* Tamaño raíz: se restaura AL FINAL. update_home_partition_sensitivity()
+     * coloca el slider en su valor por defecto, y antes eso pisaba el
+     * ROOT_SIZE guardado cada vez que se reabría la ventana. */
+    if (loaded_partition && data->root_size_scale && data->disk_total_gb > 0) {
+        const gchar *root_size = g_hash_table_lookup(vars, "ROOT_SIZE");
+        if (root_size) {
+            int val = atoi(root_size);
+            int min_root = (data->disk_total_gb <= 30) ? (int)(data->disk_total_gb / 2) : 30;
+            int max_root = (int)(data->disk_total_gb - 1);
+            if (val >= min_root && val <= max_root) {
+                gtk_range_set_value(GTK_RANGE(data->root_size_scale), (gdouble)val);
+                update_root_size_labels(data, val);
+            }
+        }
+    }
+
+    g_disk_loading = FALSE;
+    g_hash_table_unref(vars);
 }
 
 /* ── guardar en variables.sh ─────────────────────────────────────────────── */
@@ -510,9 +495,36 @@ static void apply_disk_save(GString *content, gpointer user_data)
     vars_upsert(content, "ENCRYPTION_KEY",   ctx->encryption_key);
 }
 
+/* Guardado diferido: agrupa ráfagas de cambios (arrastrar el slider, teclear
+ * la contraseña) en una sola escritura de variables.sh. */
+static gboolean disk_save_timeout_cb(gpointer user_data)
+{
+    g_disk_save_timeout_id = 0;
+    window_disk_save_to_variables(user_data);
+    return G_SOURCE_REMOVE;
+}
+
+static void window_disk_schedule_save(WindowDiskData *data)
+{
+    if (!data || g_disk_loading) return;
+
+    if (g_disk_save_timeout_id > 0)
+        g_source_remove(g_disk_save_timeout_id);
+    g_disk_save_timeout_id = g_timeout_add(250, disk_save_timeout_cb, data);
+}
+
 gboolean window_disk_save_to_variables(WindowDiskData *data)
 {
     if (!data) return FALSE;
+
+    /* Durante la carga no se guarda (el archivo es la fuente de los datos) */
+    if (g_disk_loading) return TRUE;
+
+    /* Este guardado deja obsoleto cualquier guardado diferido pendiente */
+    if (g_disk_save_timeout_id > 0) {
+        g_source_remove(g_disk_save_timeout_id);
+        g_disk_save_timeout_id = 0;
+    }
 
     DiskSaveCtx ctx;
 
@@ -551,7 +563,7 @@ gboolean window_disk_save_to_variables(WindowDiskData *data)
         ctx.swap = "zram";
 
     /* Swap custom size — guardar solo el número, sin " GB" */
-    static gchar swap_custom_buf[8];
+    gchar swap_custom_buf[8];
     int swap_val = 1;
     if (data->swap_size_label)
         swap_val = atoi(gtk_label_get_text(data->swap_size_label));
@@ -619,20 +631,13 @@ static void disk_window_defocus_and_close(WindowDiskData *data)
 static void show_encryption_close_dialog(WindowDiskData *data)
 {
     AdwAlertDialog *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-        i18n_t("Cifrado sin contraseña válida",
-               "Encryption without valid password",
-               "Шифрование без корректного пароля"),
-        i18n_t("El cifrado está activo pero la contraseña está vacía o no coincide. "
-               "Si cierra, el cifrado se desactivará automáticamente.",
-               "Encryption is active but the password is empty or does not match. "
-               "If you close, encryption will be disabled automatically.",
-               "Шифрование активно, но пароль пуст или не совпадает. "
-               "При закрытии шифрование будет отключено автоматически.")
+        i18n_t("Cifrado sin contraseña válida"),
+        i18n_t("El cifrado está activo pero la contraseña está vacía o no coincide. Si cierra, el cifrado se desactivará automáticamente.")
     ));
     adw_alert_dialog_add_response(dialog, "cancel",
-        i18n_t("Cancelar", "Cancel", "Отмена"));
+        i18n_t("Cancelar"));
     adw_alert_dialog_add_response(dialog, "close",
-        i18n_t("Cerrar de todas formas", "Close anyway", "Закрыть всё равно"));
+        i18n_t("Cerrar de todas formas"));
     adw_alert_dialog_set_default_response(dialog, "cancel");
     adw_alert_dialog_set_response_appearance(dialog, "close", ADW_RESPONSE_DESTRUCTIVE);
     g_signal_connect(dialog, "response",
@@ -680,19 +685,13 @@ void on_disk_save_button_clicked(GtkButton *button, gpointer user_data)
         gboolean empty = (strlen(pass) == 0);
 
         AdwAlertDialog *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-            i18n_t("Contraseña inválida",
-                   "Invalid password",
-                   "Неверный пароль"),
+            i18n_t("Contraseña inválida"),
             empty
-                ? i18n_t("El campo de contraseña está vacío. Ingresa una contraseña de 3 a 15 caracteres.",
-                          "The password field is empty. Enter a password between 3 and 15 characters.",
-                          "Поле пароля пусто. Введите пароль от 3 до 15 символов.")
-                : i18n_t("Las contraseñas no coinciden. Asegúrate de escribir la misma contraseña en ambos campos.",
-                          "The passwords do not match. Make sure you type the same password in both fields.",
-                          "Пароли не совпадают. Убедитесь, что оба поля содержат одинаковый пароль.")
+                ? i18n_t("El campo de contraseña está vacío. Ingresa una contraseña de 3 a 15 caracteres.")
+                : i18n_t("Las contraseñas no coinciden. Asegúrate de escribir la misma contraseña en ambos campos.")
         ));
         adw_alert_dialog_add_response(dialog, "ok",
-            i18n_t("Aceptar", "OK", "ОК"));
+            i18n_t("Aceptar"));
         adw_alert_dialog_set_default_response(dialog, "ok");
         adw_dialog_present(ADW_DIALOG(dialog), GTK_WIDGET(data->window));
         return;
@@ -704,7 +703,10 @@ void on_disk_save_button_clicked(GtkButton *button, gpointer user_data)
 
 void on_disk_filesystem_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 {
-    (void)radio;
+    /* Al cambiar de opción "toggled" llega dos veces (la que se desactiva y
+     * la que se activa): basta con procesar la segunda. */
+    if (!gtk_check_button_get_active(radio)) return;
+
     WindowDiskData *data = user_data;
     update_filesystem_home_constraints(data);
     window_disk_save_to_variables(data);
@@ -712,7 +714,10 @@ void on_disk_filesystem_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 
 void on_disk_home_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 {
-    (void)radio;
+    /* Al cambiar de opción "toggled" llega dos veces (la que se desactiva y
+     * la que se activa): basta con procesar la segunda. */
+    if (!gtk_check_button_get_active(radio)) return;
+
     WindowDiskData *data = user_data;
     update_home_partition_sensitivity(data);
     window_disk_save_to_variables(data);
@@ -720,7 +725,10 @@ void on_disk_home_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 
 void on_disk_swap_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 {
-    (void)radio;
+    /* Al cambiar de opción "toggled" llega dos veces (la que se desactiva y
+     * la que se activa): basta con procesar la segunda. */
+    if (!gtk_check_button_get_active(radio)) return;
+
     WindowDiskData *data = user_data;
     update_swap_custom_sensitivity(data);
     window_disk_save_to_variables(data);
@@ -730,7 +738,7 @@ void on_disk_root_scale_value_changed(GtkRange *range, gpointer user_data)
 {
     WindowDiskData *data = user_data;
     update_root_size_labels(data, (int)gtk_range_get_value(range));
-    window_disk_save_to_variables(data);
+    window_disk_schedule_save(data);
 }
 
 /* ── Validación de cifrado ───────────────────────────────────────────────── */
@@ -746,7 +754,8 @@ static gboolean encryption_is_valid(WindowDiskData *data)
     const gchar *confirm = data->encryption_confirm_entry
         ? gtk_editable_get_text(GTK_EDITABLE(data->encryption_confirm_entry)) : "";
 
-    gsize len = strlen(pass);
+    /* Contar caracteres, no bytes: "ñ" o "é" ocupan 2 bytes en UTF-8 */
+    glong len = g_utf8_strlen(pass, -1);
     return (len >= 3 && len <= 15 && g_strcmp0(pass, confirm) == 0);
 }
 
@@ -777,7 +786,7 @@ static void update_encryption_sensitivity(WindowDiskData *data)
     const gchar *confirm = data->encryption_confirm_entry
         ? gtk_editable_get_text(GTK_EDITABLE(data->encryption_confirm_entry)) : "";
 
-    gsize len          = strlen(pass);
+    glong len          = g_utf8_strlen(pass, -1);
     gboolean empty     = (len == 0);
     gboolean too_short = (len > 0 && len < 3);
     gboolean too_long  = (len > 15);
@@ -785,18 +794,14 @@ static void update_encryption_sensitivity(WindowDiskData *data)
     gboolean valid     = (!empty && !too_short && !too_long && !mismatch);
 
     if (valid)
-        window_disk_save_to_variables(data);
+        window_disk_schedule_save(data);
 
     if (data->encryption_error_row) {
         const gchar *msg = NULL;
         if (too_short || too_long) {
-            msg = i18n_t("La contraseña debe tener entre 3 y 15 caracteres",
-                         "Password must be between 3 and 15 characters",
-                         "Пароль должен содержать от 3 до 15 символов");
+            msg = i18n_t("La contraseña debe tener entre 3 y 15 caracteres");
         } else if (mismatch) {
-            msg = i18n_t("Las contraseñas no coinciden",
-                         "Passwords do not match",
-                         "Пароли не совпадают");
+            msg = i18n_t("Las contraseñas no coinciden");
         }
         if (msg) {
             adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->encryption_error_row), msg);
@@ -893,153 +898,115 @@ void window_disk_update_language(WindowDiskData *data)
 
     if (data->title_widget)
         adw_window_title_set_title(data->title_widget,
-            i18n_t("Disco", "Disk", "Диск"));
+            i18n_t("Disco"));
     if (data->window)
         gtk_window_set_title(data->window,
-            i18n_t("Disco", "Disk", "Диск"));
+            i18n_t("Disco"));
     if (data->close_button)
         gtk_button_set_label(data->close_button,
-            i18n_t("Cerrar", "Close", "Закрыть"));
+            i18n_t("Cerrar"));
     if (data->save_button)
         gtk_button_set_label(data->save_button,
-            i18n_t("Guardar", "Save", "Сохранить"));
+            i18n_t("Guardar"));
 
     /* Grupo: Sistema de Archivos */
     if (data->filesystem_group) {
         adw_preferences_group_set_title(data->filesystem_group,
-            i18n_t("Sistema de Archivos", "File System", "Файловая система"));
+            i18n_t("Sistema de Archivos"));
         adw_preferences_group_set_description(data->filesystem_group,
-            i18n_t("Formatear el almacenamiento como:",
-                   "Format storage as:",
-                   "Форматировать хранилище как:"));
+            i18n_t("Formatear el almacenamiento como:"));
     }
 
     /* Grupo: Directorio Personal */
     if (data->home_group) {
         adw_preferences_group_set_title(data->home_group,
-            i18n_t("Separación del Directorio Personal",
-                   "Home Directory Separation",
-                   "Разделение домашнего каталога"));
+            i18n_t("Separación del Directorio Personal"));
         adw_preferences_group_set_description(data->home_group,
-            i18n_t("¿Desea crear una partición separada para '/home'?",
-                   "Do you want to create a separate partition for '/home'?",
-                   "Хотите создать отдельный раздел для '/home'?"));
+            i18n_t("¿Desea crear una partición separada para '/home'?"));
     }
     if (data->home_subvolume_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->home_subvolume_row),
-            i18n_t("Sí, como un subvolumen", "Yes, as a subvolume", "Да, как субтом"));
+            i18n_t("Sí, como un subvolumen"));
     if (data->home_partition_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->home_partition_row),
-            i18n_t("Sí, como una partición", "Yes, as a partition", "Да, как раздел"));
+            i18n_t("Sí, como una partición"));
 
     /* Expander: tamaño de partición raíz */
     if (data->root_size_expander) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->root_size_expander),
-            i18n_t("Tamaño de la partición raíz",
-                   "Root partition size",
-                   "Размер корневого раздела"));
+            i18n_t("Tamaño de la partición raíz"));
         adw_expander_row_set_subtitle(data->root_size_expander,
-            i18n_t("Ajustar el espacio para '/' y '/home'",
-                   "Adjust space for '/' and '/home'",
-                   "Настройте пространство для '/' и '/home'"));
+            i18n_t("Ajustar el espacio para '/' y '/home'"));
     }
     if (data->slider_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->slider_row),
-            i18n_t("Raíz ('/')", "Root ('/')", "Корень ('/')"));
+            i18n_t("Raíz ('/')"));
     if (data->root_label_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->root_label_row),
-            i18n_t("Tamaño partición raíz ('/')",
-                   "Root partition size ('/')",
-                   "Размер корневого раздела ('/')"));
+            i18n_t("Tamaño partición raíz ('/')"));
     if (data->home_label_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->home_label_row),
-            i18n_t("Tamaño partición '/home'",
-                   "Home partition size ('/home')",
-                   "Размер раздела '/home'"));
+            i18n_t("Tamaño partición '/home'"));
 
     /* Grupo: Swap */
     if (data->swap_group) {
         adw_preferences_group_set_title(data->swap_group,
-            i18n_t("Memoria de Intercambio", "Swap Memory", "Память подкачки"));
+            i18n_t("Memoria de Intercambio"));
         adw_preferences_group_set_description(data->swap_group,
-            i18n_t("Selecciona el método de memoria virtual: Zram comprime datos en RAM, Swap usa una partición en disco y permite hibernación",
-                   "Select virtual memory method: Zram compresses data in RAM, Swap uses a disk partition and enables hibernation",
-                   "Выберите метод виртуальной памяти: Zram сжимает данные в ОЗУ, Swap использует раздел диска и поддерживает гибернацию"));
+            i18n_t("Selecciona el método de memoria virtual: Zram comprime datos en RAM, Swap usa una partición en disco y permite hibernación"));
     }
     if (data->swap_none_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->swap_none_row),
-            i18n_t("Zram (compresión en RAM)", "Zram (RAM compression)", "Zram (сжатие в ОЗУ)"));
+            i18n_t("Zram (compresión en RAM)"));
         adw_action_row_set_subtitle(data->swap_none_row,
-            i18n_t("Recomendado — no usa espacio en disco",
-                   "Recommended — no disk space used",
-                   "Рекомендуется — не использует место на диске"));
+            i18n_t("Recomendado — no usa espacio en disco"));
     }
     if (data->swap_half_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->swap_half_row),
-            i18n_t("Swap: mitad de la RAM del sistema",
-                   "Swap: half system RAM",
-                   "Подкачка: половина ОЗУ системы"));
+            i18n_t("Swap: mitad de la RAM del sistema"));
         adw_action_row_set_subtitle(data->swap_half_row,
-            i18n_t("Zram activo + partición swap de la mitad de la RAM",
-                   "Zram active + swap partition of half the RAM",
-                   "Zram активен + раздел подкачки половины ОЗУ"));
+            i18n_t("Zram activo + partición swap de la mitad de la RAM"));
     }
     if (data->swap_equal_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->swap_equal_row),
-            i18n_t("Swap: igual a la RAM del sistema",
-                   "Swap: equal to system RAM",
-                   "Подкачка: равна ОЗУ системы"));
+            i18n_t("Swap: igual a la RAM del sistema"));
         adw_action_row_set_subtitle(data->swap_equal_row,
-            i18n_t("Zram activo + partición swap igual a la RAM",
-                   "Zram active + swap partition equal to RAM",
-                   "Zram активен + раздел подкачки равный ОЗУ"));
+            i18n_t("Zram activo + partición swap igual a la RAM"));
     }
     if (data->swap_custom_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->swap_custom_row),
-            i18n_t("Swap: tamaño personalizado",
-                   "Swap: custom size",
-                   "Подкачка: пользовательский размер"));
+            i18n_t("Swap: tamaño personalizado"));
         adw_action_row_set_subtitle(data->swap_custom_row,
-            i18n_t("Zram activo + partición swap de tamaño definido manualmente",
-                   "Zram active + swap partition of manually defined size",
-                   "Zram активен + раздел подкачки заданного вручную размера"));
+            i18n_t("Zram activo + partición swap de tamaño definido manualmente"));
     }
     if (data->swap_disabled_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->swap_disabled_row),
-            i18n_t("No", "No", "Нет"));
+            i18n_t("No"));
         adw_action_row_set_subtitle(data->swap_disabled_row,
-            i18n_t("Sin Zram ni Swap - no recomendado en sistemas con poca RAM",
-                   "No Zram or Swap - not recommended on low-RAM systems",
-                   "Без Zram и Swap - не рекомендуется на системах с малым объёмом ОЗУ"));
+            i18n_t("Sin Zram ni Swap - no recomendado en sistemas con poca RAM"));
     }
 
     /* Grupo: Cifrado */
     if (data->encryption_group) {
         adw_preferences_group_set_title(data->encryption_group,
-            i18n_t("Disco Cifrado", "Encrypted Disk", "Шифрование диска"));
+            i18n_t("Disco Cifrado"));
         adw_preferences_group_set_description(data->encryption_group,
-            i18n_t("Protege tus datos con LUKS y LVM\nSe pedirá una clave al arrancar el sistema",
-                   "Protect your data with LUKS and LVM\nA passphrase will be required at boot",
-                   "Защитите данные с LUKS и LVM\nПри загрузке потребуется ввести пароль"));
+            i18n_t("Protege tus datos con LUKS y LVM\nSe pedirá una clave al arrancar el sistema"));
     }
     if (data->encryption_toggle_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->encryption_toggle_row),
-            i18n_t("Cifrar el disco", "Encrypt the disk", "Зашифровать диск"));
+            i18n_t("Cifrar el disco"));
     if (data->encryption_expander) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->encryption_expander),
-            i18n_t("Elija una clave para su disco",
-                   "Choose a passphrase for your disk",
-                   "Выберите ключ для диска"));
+            i18n_t("Elija una clave para su disco"));
         adw_expander_row_set_subtitle(data->encryption_expander,
-            i18n_t("El cifrado del disco protege sus archivos en caso de extravío del equipo",
-                   "Disk encryption protects your files if the device is lost or stolen",
-                   "Шифрование диска защищает файлы в случае утери или кражи устройства"));
+            i18n_t("El cifrado del disco protege sus archivos en caso de extravío del equipo"));
     }
     if (data->encryption_password_entry)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->encryption_password_entry),
-            i18n_t("Elija una contraseña", "Choose a password", "Введите пароль"));
+            i18n_t("Elija una contraseña"));
     if (data->encryption_confirm_entry)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->encryption_confirm_entry),
-            i18n_t("Confirme su contraseña", "Confirm your password", "Подтвердите пароль"));
+            i18n_t("Confirme su contraseña"));
 }
 

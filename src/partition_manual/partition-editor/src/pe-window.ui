@@ -1,0 +1,282 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <requires lib="libadwaita" version="1.0"/>
+
+  <template class="PeWindow" parent="AdwApplicationWindow">
+    <property name="title">Editor de particiones</property>
+    <property name="default-width">1100</property>
+    <property name="default-height">700</property>
+    <property name="content">
+      <object class="AdwToastOverlay" id="toast_overlay">
+        <property name="child">
+          <object class="AdwToolbarView">
+
+            <child type="top">
+              <object class="AdwHeaderBar">
+                <property name="show-title">false</property>
+              </object>
+            </child>
+
+            <!-- Aviso global: contraseñas inválidas, nombres de VG repetidos... -->
+            <child type="top">
+              <object class="AdwBanner" id="banner">
+                <property name="revealed">false</property>
+              </object>
+            </child>
+
+            <property name="content">
+              <object class="GtkBox">
+                <property name="orientation">vertical</property>
+                <property name="spacing">14</property>
+                <property name="margin-top">10</property>
+                <property name="margin-bottom">18</property>
+                <property name="margin-start">18</property>
+                <property name="margin-end">18</property>
+
+                <!-- Selector de dispositivo + botones -->
+                <child>
+                  <object class="GtkBox">
+                    <property name="spacing">8</property>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label">Dispositivo de almacenamiento:</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkDropDown" id="device_dropdown">
+                        <property name="model">
+                          <object class="GtkStringList">
+                            <items>
+                              <item>vda - 30,00 GiB (/dev/vda)</item>
+                            </items>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkLabel" id="table_label">
+                        <property name="margin-start">12</property>
+                        <property name="label">Tabla: GPT</property>
+                        <style>
+                          <class name="dim-label"/>
+                        </style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="hexpand">true</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="new_table_button">
+                        <property name="label">Nueva tabla de particiones</property>
+                        <style>
+                          <class name="destructive-action"/>
+                        </style>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="undo_button">
+                        <property name="sensitive">false</property>
+                        <property name="tooltip-text">Deshace el último cambio (Ctrl+Z)</property>
+                        <property name="child">
+                          <object class="AdwButtonContent">
+                            <property name="icon-name">edit-undo-symbolic</property>
+                            <property name="label">Deshacer cambio</property>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
+                <!-- Barra de particiones (widget Cairo propio) -->
+                <child>
+                  <object class="PartitionBar" id="partition_bar">
+                    <property name="height-request">42</property>
+                  </object>
+                </child>
+
+                <!-- Leyenda: se rellena en pe-window.c -->
+                <child>
+                  <object class="GtkFlowBox" id="legend_box">
+                    <property name="selection-mode">none</property>
+                    <property name="column-spacing">28</property>
+                    <property name="row-spacing">6</property>
+                    <property name="min-children-per-line">1</property>
+                    <property name="max-children-per-line">20</property>
+                    <property name="homogeneous">false</property>
+                  </object>
+                </child>
+
+                <!-- Tabla de particiones -->
+                <child>
+                  <object class="GtkFrame">
+                    <property name="vexpand">true</property>
+                    <child>
+                      <object class="GtkBox">
+                        <property name="orientation">vertical</property>
+
+                        <!-- Cabecera de columnas -->
+                        <child>
+                          <object class="GtkBox" id="header_box">
+                            <property name="margin-start">12</property>
+                            <property name="margin-end">12</property>
+                            <property name="margin-top">10</property>
+                            <property name="margin-bottom">10</property>
+                            <style>
+                              <class name="pe-header"/>
+                            </style>
+                          </object>
+                        </child>
+
+                        <child>
+                          <object class="GtkSeparator"/>
+                        </child>
+
+                        <child>
+                          <object class="GtkScrolledWindow">
+                            <property name="vexpand">true</property>
+                            <property name="hscrollbar-policy">never</property>
+                            <property name="min-content-height">180</property>
+                            <child>
+                              <object class="GtkListBox" id="list_box">
+                                <property name="selection-mode">single</property>
+                                <style>
+                                  <class name="pe-list"/>
+                                </style>
+                              </object>
+                            </child>
+                          </object>
+                        </child>
+
+                        <!-- Pie: particiones (fila 1) y grupos de volúmenes (fila 2) -->
+                        <child>
+                          <object class="GtkBox">
+                            <property name="orientation">vertical</property>
+
+                            <child>
+                              <object class="GtkBox">
+                                <property name="homogeneous">true</property>
+                                <style>
+                                  <class name="pe-footer-row"/>
+                                </style>
+                                <child>
+                                  <object class="GtkButton" id="add_button">
+                                    <property name="hexpand">true</property>
+                                    <property name="sensitive">false</property>
+                                    <property name="tooltip-text">Crea una partición en el espacio libre del disco</property>
+                                    <property name="child">
+                                      <object class="AdwButtonContent">
+                                        <property name="icon-name">list-add-symbolic</property>
+                                        <property name="label">Agregar nueva partición</property>
+                                      </object>
+                                    </property>
+                                    <style>
+                                      <class name="flat"/>
+                                      <class name="pe-action-button"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <!-- Solo se muestra con tablas MBR -->
+                                <child>
+                                  <object class="GtkButton" id="add_ext_button">
+                                    <property name="hexpand">true</property>
+                                    <property name="visible">false</property>
+                                    <property name="tooltip-text">Crea una partición extendida (contenedor de particiones lógicas)</property>
+                                    <property name="child">
+                                      <object class="AdwButtonContent">
+                                        <property name="icon-name">list-add-symbolic</property>
+                                        <property name="label">Agregar partición extendida</property>
+                                      </object>
+                                    </property>
+                                    <style>
+                                      <class name="flat"/>
+                                      <class name="pe-action-button"/>
+                                      <class name="pe-action-end"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton" id="del_button">
+                                    <property name="hexpand">true</property>
+                                    <property name="sensitive">false</property>
+                                    <property name="tooltip-text">Elimina la partición o el volumen lógico seleccionado (tecla Supr)</property>
+                                    <property name="child">
+                                      <object class="AdwButtonContent">
+                                        <property name="icon-name">user-trash-symbolic</property>
+                                        <property name="label">Eliminar partición</property>
+                                      </object>
+                                    </property>
+                                    <style>
+                                      <class name="flat"/>
+                                      <class name="pe-action-button"/>
+                                      <class name="pe-action-end"/>
+                                      <class name="pe-delete-button"/>
+                                    </style>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+
+                            <child>
+                              <object class="GtkBox">
+                                <property name="homogeneous">true</property>
+                                <style>
+                                  <class name="pe-footer-row"/>
+                                </style>
+                                <child>
+                                  <object class="GtkButton" id="add_vg_button">
+                                    <property name="hexpand">true</property>
+                                    <property name="tooltip-text">Crea un grupo de volúmenes LVM con las particiones «LVM PV» libres</property>
+                                    <property name="child">
+                                      <object class="AdwButtonContent">
+                                        <property name="icon-name">list-add-symbolic</property>
+                                        <property name="label">Agregar grupo de volúmenes</property>
+                                      </object>
+                                    </property>
+                                    <style>
+                                      <class name="flat"/>
+                                      <class name="pe-action-button"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton" id="del_vg_button">
+                                    <property name="hexpand">true</property>
+                                    <property name="sensitive">false</property>
+                                    <property name="tooltip-text">Elimina el grupo de volúmenes de la fila seleccionada y todos sus volúmenes lógicos</property>
+                                    <property name="child">
+                                      <object class="AdwButtonContent">
+                                        <property name="icon-name">user-trash-symbolic</property>
+                                        <property name="label">Eliminar grupo de volúmenes</property>
+                                      </object>
+                                    </property>
+                                    <style>
+                                      <class name="flat"/>
+                                      <class name="pe-action-button"/>
+                                      <class name="pe-action-end"/>
+                                      <class name="pe-delete-button"/>
+                                    </style>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+
+                          </object>
+                        </child>
+
+                      </object>
+                    </child>
+                  </object>
+                </child>
+
+              </object>
+            </property>
+          </object>
+        </property>
+      </object>
+    </property>
+  </template>
+</interface>

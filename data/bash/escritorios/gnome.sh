@@ -1,0 +1,42 @@
+# ================================================================================================
+# escritorios/gnome.sh — Entorno de escritorio: GNOME
+# ================================================================================================
+# Se ejecuta al cargarse (lo carga pasos/07-escritorio.sh cuando DESKTOP_ENVIRONMENT="GNOME").
+# La lista de paquetes es la misma que tenía entorno_grafico.sh.
+
+echo -e "${CYAN}Instalando GNOME Desktop...${NC}"
+install_pacman_chroot_with_retry "gdm"
+install_pacman_chroot_with_retry "gnome-session"
+install_pacman_chroot_with_retry "gnome-settings-daemon"
+install_pacman_chroot_with_retry "gnome-shell"
+install_pacman_chroot_with_retry "gnome-control-center"
+install_pacman_chroot_with_retry "polkit-gnome"      # Autenticación gráfica
+install_pacman_chroot_with_retry "gnome-keyring"
+install_pacman_chroot_with_retry "gnome-remote-desktop"
+install_pacman_chroot_with_retry "gst-thumbnailers"
+install_pacman_chroot_with_retry "nautilus"
+install_pacman_chroot_with_retry "gvfs"
+install_pacman_chroot_with_retry "gvfs-goa"
+install_pacman_chroot_with_retry "gnome-console"
+install_pacman_chroot_with_retry "gnome-text-editor"
+install_pacman_chroot_with_retry "gnome-calculator"
+install_pacman_chroot_with_retry "gnome-system-monitor"
+install_pacman_chroot_with_retry "gnome-disk-utility"
+install_pacman_chroot_with_retry "baobab"
+install_pacman_chroot_with_retry "dconf-editor"
+install_pacman_chroot_with_retry "gnome-themes-extra"
+install_pacman_chroot_with_retry "gnome-tweaks"
+install_pacman_chroot_with_retry "gnome-backgrounds"
+install_pacman_chroot_with_retry "gnome-user-docs"
+install_pacman_chroot_with_retry "gnome-software"
+install_pacman_chroot_with_retry "xdg-desktop-portal-gnome"
+install_pacman_chroot_with_retry "gnome-shell-extensions"
+install_pacman_chroot_with_retry "gnome-browser-connector"
+install_pacman_chroot_with_retry "loupe"
+install_pacman_chroot_with_retry "showtime"
+install_pacman_chroot_with_retry "papers"
+install_pacman_chroot_with_retry "sushi"
+install_pacman_chroot_with_retry "eyedropper"
+echo "Installing extension-manager..."
+install_pacman_chroot_with_retry "extension-manager"
+chroot /mnt /bin/bash -c "systemctl enable gdm" || echo -e "${RED}ERROR: Falló systemctl enable${NC}"

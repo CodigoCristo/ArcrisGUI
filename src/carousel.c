@@ -156,6 +156,53 @@ void carousel_setup_page_navigation(CarouselManager *manager)
 
 // Funciones de navegación
 
+// ── Validación de avance ────────────────────────────────────────────────────
+//
+// Antes, cada cambio de página volvía a activar "Siguiente" sin preguntar a la
+// página de destino. Por eso bastaba con ir a "Anterior" y volver, o pulsar
+// "Siguiente" varias veces seguidas, para saltarse el usuario/contraseña o un
+// particionado manual sin configurar.
+
+// ¿Permite la página `page` avanzar a la siguiente?
+static gboolean carousel_page_allows_next(CarouselManager *manager, guint page)
+{
+    switch (page) {
+        case 2:  // Selección de disco y particionado
+            return page3_can_continue();
+        case 3:  // Usuario, contraseña y hostname
+            return page4_can_continue();
+        default:
+            // Resto de páginas: se respeta el estado en que la propia página
+            // dejó el botón la última vez (activo si aún no se ha visitado).
+            if (page < CAROUSEL_NAV_MAX_PAGES && manager->next_state_known[page])
+                return manager->next_state[page];
+            return TRUE;
+    }
+}
+
+// Recuerda cómo queda "Siguiente" en la página que se abandona
+static void carousel_remember_next_state(CarouselManager *manager)
+{
+    guint page = manager->current_page;
+    if (page >= CAROUSEL_NAV_MAX_PAGES || !manager->next_button) return;
+
+    manager->next_state[page] =
+        gtk_widget_get_sensitive(GTK_WIDGET(manager->next_button));
+    manager->next_state_known[page] = TRUE;
+}
+
+// TRUE mientras el carousel está a medio desplazarse entre dos páginas
+static gboolean carousel_is_animating(CarouselManager *manager)
+{
+    if (!manager->carousel) return FALSE;
+
+    double position = adw_carousel_get_position(manager->carousel);
+    double nearest = (double)(guint)(position + 0.5);
+    double distance = position - nearest;
+    if (distance < 0) distance = -distance;
+    return distance > 0.01;
+}
+
 void carousel_navigate_to_page(CarouselManager *manager, guint page_index)
 {
     if (!manager || !manager->is_initialized) return;
@@ -168,6 +215,8 @@ void carousel_navigate_to_page(CarouselManager *manager, guint page_index)
     GtkWidget *target_page = adw_carousel_get_nth_page(manager->carousel, page_index);
     if (target_page) {
         guint old_page = manager->current_page;
+        if (old_page != page_index)
+            carousel_remember_next_state(manager);
         adw_carousel_scroll_to(manager->carousel, target_page, CAROUSEL_ANIMATION_DURATION);
         manager->current_page = page_index;
         
@@ -188,6 +237,13 @@ void carousel_navigate_to_page_type(CarouselManager *manager, CarouselPageType p
 void carousel_navigate_next(CarouselManager *manager)
 {
     if (!manager || !carousel_can_navigate_next(manager)) return;
+
+    // No avanzar si la página actual no está completa, aunque el botón
+    // estuviera activo por error o se pulse Enter.
+    if (!carousel_page_allows_next(manager, manager->current_page)) {
+        gtk_widget_set_sensitive(GTK_WIDGET(manager->next_button), FALSE);
+        return;
+    }
     
     carousel_navigate_to_page(manager, arcris_get_next_page(manager->current_page));
 }
@@ -221,7 +277,8 @@ void carousel_update_navigation_controls(CarouselManager *manager)
     
     gboolean show_controls = FALSE;
     gboolean can_go_back = carousel_can_navigate_previous(manager);
-    gboolean can_go_next = carousel_can_navigate_next(manager);
+    gboolean can_go_next = carousel_can_navigate_next(manager) &&
+                           carousel_page_allows_next(manager, manager->current_page);
     
     // Mostrar controles en todas las páginas excepto la primera, página 7, página 8 (instalación) y página 9 (finalización)
     if (!arcris_is_first_page(manager->current_page) && manager->current_page != 6 && manager->current_page != 7 && manager->current_page != 8 && manager->current_page != 9) {
@@ -286,6 +343,8 @@ void on_back_button_clicked(GtkButton *button, gpointer user_data)
     
     if (manager) {
         DEBUG_PRINT("Botón 'Anterior' presionado");
+        // Ignorar pulsaciones mientras dura la animación de cambio de página
+        if (carousel_is_animating(manager)) return;
         carousel_navigate_previous(manager);
     }
 }
@@ -301,6 +360,9 @@ void on_next_button_clicked(GtkButton *button, gpointer user_data)
     
     if (manager) {
         DEBUG_PRINT("Botón 'Siguiente' presionado");
+        // Ignorar pulsaciones mientras dura la animación de cambio de página:
+        // pulsar muy rápido encadenaba varios avances y se saltaban páginas.
+        if (carousel_is_animating(manager)) return;
         carousel_navigate_next(manager);
     }
 }
@@ -373,35 +435,12 @@ void carousel_manager_cleanup(CarouselManager *manager)
     
     LOG_INFO("Limpiando CarouselManager...");
     
-    // Limpiar datos de páginas individuales
-    if (manager->page1_data) {
-        page1_cleanup(manager->page1_data);
-    }
-    
-    if (manager->page2_data) {
-        page2_cleanup(manager->page2_data);
-    }
-    
-    if (manager->page3_data) {
-        page3_cleanup(manager->page3_data);
-    }
-    
-    if (manager->page4_data) {
-        page4_cleanup(manager->page4_data);
-    }
-    
-    if (manager->page5_data) {
-        page5_cleanup(manager->page5_data);
-    }
-    
-    if (manager->page6_data) {
-        page6_cleanup(manager->page6_data);
-    }
-    
-    if (manager->page7_data) {
-        page7_cleanup(manager->page7_data);
-    }
-    
+    // Detener los temporizadores de las páginas. Las estructuras de las
+    // páginas 1-7 viven hasta el final del proceso: sus widgets siguen vivos
+    // y con señales conectadas a ellas mientras exista la ventana, así que
+    // liberarlas aquí dejaría punteros colgantes.
+    page1_stop_internet_monitoring();
+
     // Limpiar page8 (obtener datos y limpiar)
     Page8Data *page8_data = page8_get_data();
     if (page8_data) {
@@ -412,13 +451,22 @@ void carousel_manager_cleanup(CarouselManager *manager)
     page9_cleanup();
 
     
-    // Limpiar el manager
-    g_free(manager);
-    
+    // Desconectar las señales que apuntan al manager antes de liberarlo:
+    // la ventana puede seguir viva unos instantes y emitirlas.
+    if (manager->back_button)
+        g_signal_handlers_disconnect_by_data(manager->back_button, manager);
+    if (manager->next_button)
+        g_signal_handlers_disconnect_by_data(manager->next_button, manager);
+    if (manager->carousel)
+        g_signal_handlers_disconnect_by_data(manager->carousel, manager);
+
     // Limpiar referencia global
     if (g_carousel_manager == manager) {
         g_carousel_manager = NULL;
     }
+
+    // Limpiar el manager
+    g_free(manager);
     
     LOG_INFO("CarouselManager limpiado correctamente");
 }
@@ -435,6 +483,11 @@ static void on_carousel_page_changed_internal(AdwCarousel *carousel, guint page,
     LOG_INFO("Cambio de página del carousel: página %u de %u total", page, total_pages);
     LOG_INFO("Índices: 0=página1, 1=página2, 2=página3, 3=página4, 4=página5, 5=página6, 6=página7");
     
+    // Al abandonar la página 4 (índice 3) guardar los datos de usuario
+    if (manager->current_page == 3 && page != 3) {
+        page4_on_leave();
+    }
+
     // Actualizar página actual en el manager
     manager->current_page = page;
     
@@ -489,18 +542,14 @@ void carousel_update_button_labels(CarouselManager *manager)
 
     if (manager->back_button) {
         gtk_button_set_label(manager->back_button,
-            i18n_t("Anterior", "Back", "Назад"));
+            i18n_t("Anterior"));
         gtk_widget_set_tooltip_text(GTK_WIDGET(manager->back_button),
-            i18n_t("Ir a la página anterior",
-                   "Go to previous page",
-                   "Перейти на предыдущую страницу"));
+            i18n_t("Ir a la página anterior"));
     }
     if (manager->next_button) {
         gtk_button_set_label(manager->next_button,
-            i18n_t("Siguiente", "Next", "Далее"));
+            i18n_t("Siguiente"));
         gtk_widget_set_tooltip_text(GTK_WIDGET(manager->next_button),
-            i18n_t("Ir a la página siguiente",
-                   "Go to next page",
-                   "Перейти на следующую страницу"));
+            i18n_t("Ir a la página siguiente"));
     }
 }

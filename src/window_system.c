@@ -10,14 +10,6 @@
 // Variable global para la instancia
 static WindowSystemData *g_system_instance = NULL;
 
-// Nombres de shells para la conversión
-static const char* shell_names[] = {
-    "bash",
-    "dash",
-    "ksh",
-    "fish",
-    "zsh"
-};
 
 WindowSystemData* window_system_new(void)
 {
@@ -28,7 +20,6 @@ WindowSystemData* window_system_new(void)
     }
 
     // Inicializar valores por defecto
-    data->current_shell = SHELL_BASH;
     data->filesystems_enabled = FALSE;
     data->compression_enabled = FALSE;
     data->video_codecs_enabled = FALSE;
@@ -87,6 +78,12 @@ void window_system_cleanup(WindowSystemData *data)
     LOG_INFO("WindowSystemData limpiada");
 }
 
+// Devuelve la instancia solo si ya existe (no la crea ni lanza la detección)
+WindowSystemData* window_system_peek_instance(void)
+{
+    return g_system_instance;
+}
+
 WindowSystemData* window_system_get_instance(void)
 {
     if (!g_system_instance) {
@@ -114,7 +111,6 @@ void window_system_load_widgets_from_builder(WindowSystemData *data)
     data->window_title = ADW_WINDOW_TITLE(gtk_builder_get_object(data->builder, "system_window_title"));
 
     // Cargar widgets de configuración
-    data->shell_combo = ADW_COMBO_ROW(gtk_builder_get_object(data->builder, "shell_combo"));
 
     // Buscar switches (usando nombres genéricos ya que no están definidos específicamente en el UI)
     GObject *obj;
@@ -137,7 +133,6 @@ void window_system_load_widgets_from_builder(WindowSystemData *data)
     if (!data->window) LOG_WARNING("No se pudo obtener la ventana principal");
     if (!data->close_button) LOG_WARNING("No se pudo obtener close_button");
     if (!data->save_button) LOG_WARNING("No se pudo obtener save_button");
-    if (!data->shell_combo) LOG_WARNING("No se pudo obtener shell_combo");
 
     LOG_INFO("Widgets cargados desde el builder");
 }
@@ -146,10 +141,6 @@ void window_system_setup_widgets(WindowSystemData *data)
 {
     if (!data) return;
 
-    // Configurar combo de shell
-    if (data->shell_combo) {
-        adw_combo_row_set_selected(data->shell_combo, data->current_shell);
-    }
 
     // Configurar switches
     if (data->filesystems_switch) {
@@ -182,11 +173,6 @@ void window_system_connect_signals(WindowSystemData *data)
                         G_CALLBACK(on_system_save_button_clicked), data);
     }
 
-    // Conectar combo de shell
-    if (data->shell_combo) {
-        g_signal_connect(data->shell_combo, "notify::selected",
-                        G_CALLBACK(on_shell_combo_changed), data);
-    }
 
     // Conectar switches
     if (data->filesystems_switch) {
@@ -279,20 +265,6 @@ void on_system_save_button_clicked(GtkButton *button, gpointer user_data)
     LOG_INFO("Configuración guardada y ventana cerrada");
 }
 
-void on_shell_combo_changed(AdwComboRow *combo, GParamSpec *pspec, gpointer user_data)
-{
-    WindowSystemData *data = (WindowSystemData *)user_data;
-    if (!data || !combo) return;
-
-    guint selected = adw_combo_row_get_selected(combo);
-    if (selected < G_N_ELEMENTS(shell_names)) {
-        data->current_shell = (SystemShell)selected;
-        LOG_INFO("Shell cambiado a: %s", shell_names[selected]);
-        
-        // Guardar automáticamente en variables.sh
-        save_system_variables_to_file();
-    }
-}
 
 void on_filesystems_switch_toggled(GObject *object, GParamSpec *pspec, gpointer user_data)
 {
@@ -337,11 +309,6 @@ void on_video_codecs_switch_toggled(GObject *object, GParamSpec *pspec, gpointer
 }
 
 // Funciones de acceso
-SystemShell window_system_get_shell(void)
-{
-    WindowSystemData *data = window_system_get_instance();
-    return data ? data->current_shell : SHELL_BASH;
-}
 
 gboolean window_system_get_filesystems_enabled(void)
 {
@@ -362,25 +329,10 @@ gboolean window_system_get_video_codecs_enabled(void)
 }
 
 // Funciones de utilidad
-const char* window_system_shell_to_string(SystemShell shell)
-{
-    if (shell >= 0 && shell < G_N_ELEMENTS(shell_names)) {
-        return shell_names[shell];
-    }
-    return "bash";
-}
 
-SystemShell window_system_string_to_shell(const char *shell_name)
-{
-    if (!shell_name) return SHELL_BASH;
 
-    for (int i = 0; i < G_N_ELEMENTS(shell_names); i++) {
-        if (g_strcmp0(shell_name, shell_names[i]) == 0) {
-            return (SystemShell)i;
-        }
-    }
-    return SHELL_BASH;
-}
+// TRUE mientras load_system_variables_from_file aplica valores a los widgets
+static gboolean g_system_loading = FALSE;
 
 void load_system_variables_from_file(void)
 {
@@ -392,82 +344,32 @@ void load_system_variables_from_file(void)
 
     LOG_INFO("=== load_system_variables_from_file INICIADO ===");
 
-    gchar *bash_file_path = g_build_filename(".", "data", "bash", "variables.sh", NULL);
-    
     // Variables por defecto
-    SystemShell shell = SHELL_BASH;
     gboolean filesystems_enabled = FALSE;
     gboolean compression_enabled = FALSE;
     gboolean video_codecs_enabled = FALSE;
 
-    FILE *read_file = fopen(bash_file_path, "r");
-    if (read_file) {
-        char line[1024];
-        while (fgets(line, sizeof(line), read_file)) {
-            // Leer SYSTEM_SHELL
-            if (g_str_has_prefix(line, "SYSTEM_SHELL=")) {
-                char *value = line + 13;
-                line[strcspn(line, "\n")] = 0;
-                value = line + 13;
-                if (value[0] == '"' && strlen(value) > 1 && value[strlen(value)-1] == '"') {
-                    value[strlen(value)-1] = 0;
-                    value++;
-                }
-                shell = window_system_string_to_shell(value);
-                LOG_INFO("SYSTEM_SHELL cargado: %s", value);
-            }
-            // Leer FILESYSTEMS_ENABLED
-            else if (g_str_has_prefix(line, "FILESYSTEMS_ENABLED=")) {
-                char *value = line + 20;
-                line[strcspn(line, "\n")] = 0;
-                value = line + 20;
-                if (value[0] == '"' && strlen(value) > 1 && value[strlen(value)-1] == '"') {
-                    value[strlen(value)-1] = 0;
-                    value++;
-                }
-                filesystems_enabled = (g_strcmp0(value, "true") == 0);
-                LOG_INFO("FILESYSTEMS_ENABLED cargado: %s", filesystems_enabled ? "true" : "false");
-            }
-            // Leer COMPRESSION_ENABLED
-            else if (g_str_has_prefix(line, "COMPRESSION_ENABLED=")) {
-                char *value = line + 20;
-                line[strcspn(line, "\n")] = 0;
-                value = line + 20;
-                if (value[0] == '"' && strlen(value) > 1 && value[strlen(value)-1] == '"') {
-                    value[strlen(value)-1] = 0;
-                    value++;
-                }
-                compression_enabled = (g_strcmp0(value, "true") == 0);
-                LOG_INFO("COMPRESSION_ENABLED cargado: %s", compression_enabled ? "true" : "false");
-            }
-            // Leer VIDEO_CODECS_ENABLED
-            else if (g_str_has_prefix(line, "VIDEO_CODECS_ENABLED=")) {
-                char *value = line + 21;
-                line[strcspn(line, "\n")] = 0;
-                value = line + 21;
-                if (value[0] == '"' && strlen(value) > 1 && value[strlen(value)-1] == '"') {
-                    value[strlen(value)-1] = 0;
-                    value++;
-                }
-                video_codecs_enabled = (g_strcmp0(value, "true") == 0);
-                LOG_INFO("VIDEO_CODECS_ENABLED cargado: %s", video_codecs_enabled ? "true" : "false");
-            }
-        }
-        fclose(read_file);
-    } else {
-        LOG_INFO("Archivo variables.sh no existe, usando valores por defecto");
-    }
+    // Leer del estado en memoria (una tabla hash; ya no se abre el archivo)
+    GHashTable *vars = vars_load_all();
+    const gchar *value;
+
+    if ((value = g_hash_table_lookup(vars, "FILESYSTEMS_ENABLED")))
+        filesystems_enabled = (g_strcmp0(value, "true") == 0);
+    if ((value = g_hash_table_lookup(vars, "COMPRESSION_ENABLED")))
+        compression_enabled = (g_strcmp0(value, "true") == 0);
+    if ((value = g_hash_table_lookup(vars, "VIDEO_CODECS_ENABLED")))
+        video_codecs_enabled = (g_strcmp0(value, "true") == 0);
+
+    g_hash_table_unref(vars);
 
     // Actualizar datos internos
-    data->current_shell = shell;
     data->filesystems_enabled = filesystems_enabled;
     data->compression_enabled = compression_enabled;
     data->video_codecs_enabled = video_codecs_enabled;
 
-    // Actualizar widgets UI si están disponibles
-    if (data->shell_combo) {
-        adw_combo_row_set_selected(data->shell_combo, (guint)shell);
-    }
+    // Actualizar widgets UI si están disponibles. Cada set_* dispara su
+    // handler de cambio; mientras se carga no deben reescribir el archivo.
+    g_system_loading = TRUE;
     if (data->filesystems_switch) {
         adw_switch_row_set_active(data->filesystems_switch, filesystems_enabled);
     }
@@ -477,8 +379,8 @@ void load_system_variables_from_file(void)
     if (data->video_codecs_switch) {
         adw_switch_row_set_active(data->video_codecs_switch, video_codecs_enabled);
     }
+    g_system_loading = FALSE;
 
-    g_free(bash_file_path);
     LOG_INFO("=== load_system_variables_from_file FINALIZADO ===");
 }
 
@@ -486,16 +388,11 @@ static void apply_system_vars(GString *content, gpointer user_data)
 {
     WindowSystemData *data = (WindowSystemData *)user_data;
 
-    if (data->shell_combo) {
-        guint selected = adw_combo_row_get_selected(data->shell_combo);
-        const char *shell = window_system_shell_to_string((SystemShell)selected);
-        vars_upsert_after(content, "SYSTEM_SHELL", shell, "ESSENTIAL_APPS_ENABLED");
-    }
-
+    // El shell del sistema (SYSTEM_SHELL) se elige ahora en la ventana Extras
     if (data->filesystems_switch)
         vars_upsert_after(content, "FILESYSTEMS_ENABLED",
                           adw_switch_row_get_active(data->filesystems_switch) ? "true" : "false",
-                          "SYSTEM_SHELL");
+                          "ESSENTIAL_APPS_ENABLED");
 
     if (data->compression_switch)
         vars_upsert_after(content, "COMPRESSION_ENABLED",
@@ -515,11 +412,9 @@ void save_system_variables_to_file(void)
         LOG_ERROR("No se pudo obtener la instancia de WindowSystemData para guardar variables");
         return;
     }
-    LOG_INFO("=== save_system_variables_to_file INICIADO ===");
+    if (g_system_loading) return;
     if (!vars_update(apply_system_vars, data))
         LOG_WARNING("No se pudo guardar variables del sistema");
-    else
-        LOG_INFO("=== save_system_variables_to_file FINALIZADO ===");
 }
 
 void window_system_update_language(WindowSystemData *data)
@@ -528,40 +423,29 @@ void window_system_update_language(WindowSystemData *data)
 
     if (data->close_button)
         gtk_button_set_label(data->close_button,
-            i18n_t("Cerrar", "Close", "Закрыть"));
+            i18n_t("Cerrar"));
     if (data->save_button)
         gtk_button_set_label(data->save_button,
-            i18n_t("Guardar", "Save", "Сохранить"));
+            i18n_t("Guardar"));
     if (data->window_title)
         adw_window_title_set_title(data->window_title,
-            i18n_t("Aplicaciones Base", "Base Applications", "Базовые приложения"));
-    if (data->shell_combo)
-        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->shell_combo),
-            i18n_t("Shell del sistema", "System Shell", "Системная оболочка"));
+            i18n_t("Aplicaciones Base"));
     if (data->filesystems_switch) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->filesystems_switch),
-            i18n_t("Sistemas de archivos", "File Systems", "Файловые системы"));
+            i18n_t("Sistemas de archivos"));
         adw_action_row_set_subtitle(ADW_ACTION_ROW(data->filesystems_switch),
-            i18n_t("Lectura y formateo de todo tipo de discos                Android, Btrfs, VFAT, ReiserFS, exFat, etc",
-                   "Read and format all types of disks — Android, Btrfs, VFAT, ReiserFS, exFat, etc",
-                   "Чтение и форматирование всех типов дисков — Android, Btrfs, VFAT, ReiserFS, exFat и др."));
+            i18n_t("Lectura y formateo de todo tipo de discos                Android, Btrfs, VFAT, ReiserFS, exFat, etc"));
     }
     if (data->compression_switch) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->compression_switch),
-            i18n_t("Compresión y Descompresión de archivos",
-                   "File Compression and Decompression",
-                   "Сжатие и распаковка файлов"));
+            i18n_t("Compresión y Descompresión de archivos"));
         adw_action_row_set_subtitle(ADW_ACTION_ROW(data->compression_switch),
-            i18n_t("7zip, tar, unrar, zip, unarchiver",
-                   "7zip, tar, unrar, zip, unarchiver",
-                   "7zip, tar, unrar, zip, unarchiver"));
+            i18n_t("7zip, tar, unrar, zip, unarchiver"));
     }
     if (data->video_codecs_switch) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->video_codecs_switch),
-            i18n_t("Códecs de video", "Video Codecs", "Видеокодеки"));
+            i18n_t("Códecs de video"));
         adw_action_row_set_subtitle(ADW_ACTION_ROW(data->video_codecs_switch),
-            i18n_t("Lectura de todos los formatos de vídeo",
-                   "Read all video formats",
-                   "Воспроизведение всех видеоформатов"));
+            i18n_t("Lectura de todos los formatos de vídeo"));
     }
 }

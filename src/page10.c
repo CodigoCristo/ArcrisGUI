@@ -59,10 +59,14 @@ void page10_load_log(Page10Data *data)
     GtkTextBuffer *buffer = gtk_text_view_get_buffer(data->log_text_view);
 
     if (g_file_get_contents(log_path, &log_content, NULL, &error)) {
-        gtk_text_buffer_set_text(buffer, log_content, -1);
+        // La salida de pacman/scripts puede contener bytes que no son UTF-8
+        // válido; GtkTextBuffer los rechaza y el visor quedaba vacío.
+        gchar *valid_log = g_utf8_make_valid(log_content, -1);
+        gtk_text_buffer_set_text(buffer, valid_log, -1);
+        g_free(valid_log);
         g_free(log_content);
     } else {
-        gtk_text_buffer_set_text(buffer, "(No se pudo leer el archivo de registro.)", -1);
+        gtk_text_buffer_set_text(buffer, i18n_t("(No se pudo leer el archivo de registro.)"), -1);
         if (error) g_error_free(error);
     }
 
@@ -112,17 +116,11 @@ void page10_update_language(void)
 
     if (g_page10_data->error_title)
         gtk_label_set_text(g_page10_data->error_title,
-            i18n_t("Error en la instalación",
-                   "Installation Error",
-                   "Ошибка установки"));
+            i18n_t("Error en la instalación"));
     if (g_page10_data->error_message)
         gtk_label_set_text(g_page10_data->error_message,
-            i18n_t("La instalación no pudo completarse. Revisa el registro para más información.",
-                   "The installation could not be completed. Check the log for more information.",
-                   "Установка не завершена. Проверьте журнал для получения дополнительной информации."));
+            i18n_t("La instalación no pudo completarse. Revisa el registro para más información."));
     if (g_page10_data->view_log_button)
         gtk_button_set_label(GTK_BUTTON(g_page10_data->view_log_button),
-            i18n_t("Ver registro log",
-                   "View log",
-                   "Просмотр журнала"));
+            i18n_t("Ver registro log"));
 }

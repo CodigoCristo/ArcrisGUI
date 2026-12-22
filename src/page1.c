@@ -3,6 +3,8 @@
 #include "i18n.h"
 #include <stdlib.h>
 #include <unistd.h>
+#include <string.h>
+#include <gio/gio.h>
 
 #define ARCRIS_REMOTE_URL  "https://github.com/CodigoCristo/ArcrisGUI.git"
 #define ARCRIS_COMMIT_FILE "/usr/share/arcrisgui/commit"
@@ -10,28 +12,138 @@
 // Variable global para datos de la página 1
 static Page1Data *g_page1_data = NULL;
 
-// Función para verificar conectividad a internet
-static gboolean check_internet_connectivity(void)
+// ── Comprobación de conectividad (asíncrona) ────────────────────────────────
+//
+// Antes se usaba system("ping ...") / system("curl ...") en el hilo de la
+// interfaz: sin red la ventana se congelaba hasta 9 segundos de cada 12.
+// Ahora se intenta una conexión TCP asíncrona a varios destinos, en orden;
+// basta con que uno responda. El último usa un nombre de dominio, así que
+// también detecta un DNS que no resuelve.
+
+typedef struct {
+    const char *host;
+    guint16 port;
+} ConnectivityTarget;
+
+static const ConnectivityTarget CONNECTIVITY_TARGETS[] = {
+    { "1.1.1.1",       443 },   // Cloudflare
+    { "8.8.8.8",       53  },   // Google DNS (TCP)
+    { "archlinux.org", 443 },   // Requiere DNS funcional
+};
+
+#define CONNECTIVITY_TIMEOUT_SECONDS 3
+
+static GCancellable *g_connectivity_cancellable = NULL;
+static gboolean g_connectivity_check_running = FALSE;
+static gboolean g_connectivity_force_ui = FALSE;
+
+static void update_internet_ui(gboolean has_internet);
+static void connectivity_try_target(guint index);
+
+// Aplica el resultado de una comprobación (siempre en el hilo principal)
+static void connectivity_apply_result(gboolean current_status)
 {
-    // Método 1: ping a 1.1.1.1 (Cloudflare DNS)
-    int result = system("ping -c 1 -W 2 1.1.1.1 > /dev/null 2>&1");
-    if (result == 0) {
-        return TRUE;
+    if (!g_page1_data) return;
+
+    gboolean changed = (current_status != g_page1_data->has_internet);
+
+    if (!changed && !g_connectivity_force_ui)
+        return;
+
+    if (changed) {
+        gboolean now_connected = current_status;
+
+        g_print("🔄 Cambio de estado de internet: %s -> %s\n",
+                g_page1_data->has_internet ? "conectado" : "desconectado",
+                current_status ? "conectado" : "desconectado");
+
+        g_page1_data->has_internet = current_status;
+
+        // Solo en la transición desconectado -> conectado de una sesión de
+        // monitoreo ya en marcha (la primera comprobación no cuenta: page2
+        // ya lanza su propia autoconfiguración al iniciar).
+        if (now_connected && !g_connectivity_force_ui &&
+            !g_page1_data->auto_configured) {
+            g_print("🌐 Configurando automáticamente combo rows con datos de geolocalización...\n");
+            auto_configure_combo_rows();
+            g_page1_data->auto_configured = TRUE;
+        }
     }
-    
-    // Método 2: ping a 8.8.8.8 (Google DNS)
-    result = system("ping -c 1 -W 2 8.8.8.8 > /dev/null 2>&1");
-    if (result == 0) {
-        return TRUE;
+
+    g_connectivity_force_ui = FALSE;
+    update_internet_ui(current_status);
+}
+
+static void on_connectivity_connect_done(GObject *source, GAsyncResult *result,
+                                         gpointer user_data)
+{
+    GSocketClient *client = G_SOCKET_CLIENT(source);
+    guint index = GPOINTER_TO_UINT(user_data);
+    GError *error = NULL;
+
+    GSocketConnection *connection =
+        g_socket_client_connect_to_host_finish(client, result, &error);
+
+    if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+        // Monitoreo detenido: no tocar ningún estado
+        g_error_free(error);
+        g_object_unref(client);
+        return;
     }
-    
-    // Método 3: curl a un servicio web ligero
-    result = system("curl -s --connect-timeout 3 --max-time 5 http://httpbin.org/ip > /dev/null 2>&1");
-    if (result == 0) {
-        return TRUE;
+    g_clear_error(&error);
+    g_object_unref(client);
+
+    if (connection) {
+        g_io_stream_close(G_IO_STREAM(connection), NULL, NULL);
+        g_object_unref(connection);
+        g_connectivity_check_running = FALSE;
+        connectivity_apply_result(TRUE);
+        return;
     }
-    
-    return FALSE;
+
+    if (index + 1 < G_N_ELEMENTS(CONNECTIVITY_TARGETS)) {
+        connectivity_try_target(index + 1);
+        return;
+    }
+
+    g_connectivity_check_running = FALSE;
+    connectivity_apply_result(FALSE);
+}
+
+static void connectivity_try_target(guint index)
+{
+    GSocketClient *client = g_socket_client_new();
+    g_socket_client_set_timeout(client, CONNECTIVITY_TIMEOUT_SECONDS);
+
+    g_socket_client_connect_to_host_async(client,
+                                          CONNECTIVITY_TARGETS[index].host,
+                                          CONNECTIVITY_TARGETS[index].port,
+                                          g_connectivity_cancellable,
+                                          on_connectivity_connect_done,
+                                          GUINT_TO_POINTER(index));
+}
+
+// Lanza una comprobación si no hay otra en curso
+static void connectivity_start_check(void)
+{
+    if (g_connectivity_check_running) return;
+
+    if (!g_connectivity_cancellable)
+        g_connectivity_cancellable = g_cancellable_new();
+
+    g_connectivity_check_running = TRUE;
+    connectivity_try_target(0);
+}
+
+// Cancela cualquier comprobación pendiente
+static void connectivity_cancel(void)
+{
+    if (g_connectivity_cancellable) {
+        g_cancellable_cancel(g_connectivity_cancellable);
+        g_clear_object(&g_connectivity_cancellable);
+    }
+    g_connectivity_check_running = FALSE;
+    g_connectivity_force_ui = FALSE;
 }
 
 // Función para actualizar la UI según el estado de internet
@@ -89,7 +201,7 @@ static void update_internet_ui(gboolean has_internet)
             gtk_widget_set_visible(g_page1_data->spinner, TRUE);
         }
         if (g_page1_data->no_internet_label) {
-            gtk_label_set_text(GTK_LABEL(g_page1_data->no_internet_label), "¡Conéctese primero a Internet!");
+            gtk_label_set_text(GTK_LABEL(g_page1_data->no_internet_label), i18n_t("¡Conéctese primero a Internet!"));
             gtk_widget_set_visible(g_page1_data->no_internet_label, TRUE);
         }
     }
@@ -100,33 +212,24 @@ gboolean page1_check_internet_status(gpointer user_data)
 {
     if (!g_page1_data) {
         g_print("❌ Error: datos de página nulos en monitoreo\n");
-        return FALSE; // Detener timer
+        return G_SOURCE_REMOVE;
     }
-    
-    gboolean current_status = check_internet_connectivity();
-    
-    // Solo actualizar UI si el estado cambió
-    if (current_status != g_page1_data->has_internet) {
-        gboolean was_disconnected = !g_page1_data->has_internet;
-        gboolean now_connected = current_status;
-        
-        g_print("🔄 Cambio de estado de internet: %s -> %s\n", 
-                g_page1_data->has_internet ? "conectado" : "desconectado",
-                current_status ? "conectado" : "desconectado");
-        
-        g_page1_data->has_internet = current_status;
-        update_internet_ui(current_status);
-        
-        // Solo configurar combo rows cuando cambia de desconectado a conectado Y no se ha configurado antes
-        if (was_disconnected && now_connected && !g_page1_data->auto_configured) {
-            g_print("🌐 Configurando automáticamente combo rows con datos de geolocalización...\n");
-            auto_configure_combo_rows();
-            g_page1_data->auto_configured = TRUE;
-            g_print("✅ Configuración automática completada (no se repetirá)\n");
-        }
-    }
-    
-    return TRUE; // Continuar monitoreo
+
+    connectivity_start_check();
+    return G_SOURCE_CONTINUE;
+}
+
+// Arranca una sesión de monitoreo: comprobación inmediata + timer periódico
+static void page1_begin_monitoring(void)
+{
+    g_print("🚀 Iniciando monitoreo de internet...\n");
+
+    // La primera respuesta debe refrescar la UI aunque el estado no cambie
+    g_connectivity_force_ui = TRUE;
+    connectivity_start_check();
+
+    g_page1_data->internet_monitor_id =
+        g_timeout_add_seconds(3, page1_check_internet_status, NULL);
 }
 
 // Función para iniciar el monitoreo de internet (callback de timer inicial)
@@ -134,7 +237,7 @@ gboolean page1_start_internet_monitoring_callback(gpointer user_data)
 {
     if (!g_page1_data) {
         g_print("❌ Error: no se puede iniciar monitoreo sin datos de página\n");
-        return FALSE;
+        return G_SOURCE_REMOVE;
     }
 
     // Limpiar el ID: este callback ya disparó, no se puede cancelar más
@@ -143,19 +246,11 @@ gboolean page1_start_internet_monitoring_callback(gpointer user_data)
     // Si ya estamos en modo actualización, no iniciar monitoreo
     if (g_page1_data->is_update_mode) {
         g_print("⏭ Timer inicial de internet ignorado (modo actualización activo)\n");
-        return FALSE;
+        return G_SOURCE_REMOVE;
     }
 
-    g_print("🚀 Iniciando monitoreo de internet...\n");
-    
-    // Realizar verificación inicial
-    g_page1_data->has_internet = check_internet_connectivity();
-    update_internet_ui(g_page1_data->has_internet);
-    
-    // Iniciar timer para monitoreo continuo cada 3 segundos
-    g_page1_data->internet_monitor_id = g_timeout_add_seconds(3, page1_check_internet_status, NULL);
-    
-    return FALSE; // No repetir este timer inicial
+    page1_begin_monitoring();
+    return G_SOURCE_REMOVE;
 }
 
 // Función para iniciar el monitoreo de internet
@@ -165,18 +260,11 @@ void page1_start_internet_monitoring(void)
         g_print("❌ Error: no se puede iniciar monitoreo sin datos de página\n");
         return;
     }
-    
+
     // Detener monitoreo anterior si existe
     page1_stop_internet_monitoring();
-    
-    g_print("🚀 Iniciando monitoreo de internet...\n");
-    
-    // Realizar verificación inicial
-    g_page1_data->has_internet = check_internet_connectivity();
-    update_internet_ui(g_page1_data->has_internet);
-    
-    // Iniciar timer para monitoreo continuo cada 3 segundos
-    g_page1_data->internet_monitor_id = g_timeout_add_seconds(3, page1_check_internet_status, NULL);
+
+    page1_begin_monitoring();
 }
 
 // Función para detener el monitoreo de internet
@@ -194,6 +282,7 @@ void page1_stop_internet_monitoring(void)
         g_source_remove(g_page1_data->internet_monitor_id);
         g_page1_data->internet_monitor_id = 0;
     }
+    connectivity_cancel();
 }
 
 // Callback para el botón "Iniciar"
@@ -260,11 +349,13 @@ void page1_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
         !g_page1_data->no_internet_label || !g_page1_data->update_check_label ||
         !g_page1_data->start_button) {
         g_print("❌ Error: No se pudieron cargar todos los widgets de page1.ui\n");
+        g_object_unref(page_builder);
+        g_clear_pointer(&g_page1_data, g_free);
         return;
     }
     
     // Configurar estado inicial - mostrar mensaje de prueba
-    gtk_label_set_text(GTK_LABEL(g_page1_data->internet_label), "Probando Conexión a Internet...");
+    gtk_label_set_text(GTK_LABEL(g_page1_data->internet_label), i18n_t("Probando Conexión a Internet..."));
     gtk_widget_set_visible(g_page1_data->internet_label, TRUE);
     gtk_widget_set_visible(g_page1_data->spinner, TRUE);
     gtk_widget_set_visible(g_page1_data->no_internet_label, FALSE);
@@ -293,24 +384,18 @@ void page1_update_language(void)
 
     if (g_page1_data->status_page)
         adw_status_page_set_description(g_page1_data->status_page,
-            i18n_t("Instalación fácil de ArchLinux",
-                   "Easy Arch Linux Installation",
-                   "Простая установка Arch Linux"));
+            i18n_t("Instalación fácil de ArchLinux"));
 
     gtk_button_set_label(GTK_BUTTON(g_page1_data->start_button),
-        i18n_t("Iniciar", "Start", "Начать"));
+        i18n_t("Iniciar"));
 
     if (gtk_widget_get_visible(g_page1_data->internet_label))
         gtk_label_set_text(GTK_LABEL(g_page1_data->internet_label),
-            i18n_t("Probando Conexión a Internet...",
-                   "Testing Internet Connection...",
-                   "Проверка подключения к интернету..."));
+            i18n_t("Probando Conexión a Internet..."));
 
     if (gtk_widget_get_visible(g_page1_data->no_internet_label))
         gtk_label_set_text(GTK_LABEL(g_page1_data->no_internet_label),
-            i18n_t("¡Conéctese primero a Internet!",
-                   "Connect to Internet first!",
-                   "Сначала подключитесь к интернету!"));
+            i18n_t("¡Conéctese primero a Internet!"));
 }
 
 // ── Actualización ──────────────────────────────────────────────────────────
@@ -345,13 +430,14 @@ static void on_update_install_done(GObject *source, GAsyncResult *result,
             gtk_widget_set_visible(g_page1_data->spinner, FALSE);
         if (g_page1_data->update_check_label) {
             gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-                i18n_t("Error durante la actualización. Revisa la conexión.",
-                       "Error during update. Check your connection.",
-                       "Ошибка при обновлении. Проверьте подключение."));
+                i18n_t("Error durante la actualización. Revisa la conexión."));
             gtk_widget_remove_css_class(g_page1_data->update_check_label, "dim-label");
             gtk_widget_add_css_class(g_page1_data->update_check_label, "error");
             gtk_widget_set_visible(g_page1_data->update_check_label, TRUE);
         }
+        // La actualización falló: permitir continuar con la versión actual
+        g_page1_data->is_update_mode = FALSE;
+        page1_start_internet_monitoring();
     }
 
     if (error) g_error_free(error);
@@ -365,9 +451,7 @@ static void page1_start_update_install(void)
     // UI: spinner + mensaje de progreso
     if (g_page1_data->update_check_label) {
         gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-            i18n_t("Arcris se está actualizando...",
-                   "Arcris is updating...",
-                   "Arcris обновляется..."));
+            i18n_t("Arcris se está actualizando..."));
         gtk_widget_remove_css_class(g_page1_data->update_check_label, "warning");
         gtk_widget_remove_css_class(g_page1_data->update_check_label, "error");
         gtk_widget_remove_css_class(g_page1_data->update_check_label, "success");
@@ -391,12 +475,13 @@ static void page1_start_update_install(void)
             gtk_widget_set_visible(g_page1_data->spinner, FALSE);
         if (g_page1_data->update_check_label) {
             gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-                i18n_t("Error: update-arcris no encontrado en el sistema",
-                       "Error: update-arcris not found on the system",
-                       "Ошибка: update-arcris не найден в системе"));
+                i18n_t("Error: update-arcris no encontrado en el sistema"));
             gtk_widget_remove_css_class(g_page1_data->update_check_label, "dim-label");
             gtk_widget_add_css_class(g_page1_data->update_check_label, "error");
         }
+        // No se puede actualizar: permitir continuar con la versión actual
+        g_page1_data->is_update_mode = FALSE;
+        page1_start_internet_monitoring();
         return;
     }
 
@@ -425,12 +510,45 @@ static void on_update_run_response(AdwAlertDialog *dialog, const char *response,
     }
 }
 
+// Tiempo máximo para "git ls-remote". Sin límite, una red que acepta la
+// conexión pero no responde dejaba el spinner girando indefinidamente.
+#define UPDATE_CHECK_TIMEOUT_SECONDS 20
+
+static guint g_update_check_timeout_id = 0;
+
+static gboolean on_update_check_timeout(gpointer user_data)
+{
+    GSubprocess *proc = G_SUBPROCESS(user_data);
+
+    g_update_check_timeout_id = 0;
+    g_warning("git ls-remote superó %d s; se cancela la búsqueda de actualizaciones",
+              UPDATE_CHECK_TIMEOUT_SECONDS);
+    // Al morir el proceso, communicate termina y on_update_check_done
+    // sigue el camino de error habitual.
+    g_subprocess_force_exit(proc);
+    return G_SOURCE_REMOVE;
+}
+
+// Un SHA-1 de git son exactamente 40 dígitos hexadecimales
+static gboolean is_git_sha(const gchar *text)
+{
+    if (!text) return FALSE;
+    for (int i = 0; i < 40; i++)
+        if (!g_ascii_isxdigit(text[i])) return FALSE;
+    return TRUE;
+}
+
 static void on_update_check_done(GObject *source, GAsyncResult *result,
                                  gpointer user_data)
 {
     GSubprocess *proc = G_SUBPROCESS(source);
     gchar *stdout_buf = NULL;
     GError *error = NULL;
+
+    if (g_update_check_timeout_id > 0) {
+        g_source_remove(g_update_check_timeout_id);
+        g_update_check_timeout_id = 0;
+    }
 
     g_subprocess_communicate_utf8_finish(proc, result, &stdout_buf, NULL, &error);
 
@@ -445,13 +563,11 @@ static void on_update_check_done(GObject *source, GAsyncResult *result,
     if (g_page1_data->spinner)
         gtk_widget_set_visible(g_page1_data->spinner, FALSE);
 
-    if (error || !stdout_buf || strlen(stdout_buf) < 40) {
+    if (error || !is_git_sha(stdout_buf)) {
         // No se pudo conectar o git no disponible
         if (g_page1_data->update_check_label) {
             gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-                i18n_t("Error al verificar actualizaciones. ¿Hay internet?",
-                       "Error checking for updates. Is there internet?",
-                       "Ошибка при проверке обновлений. Есть ли интернет?"));
+                i18n_t("Error al verificar actualizaciones. ¿Hay internet?"));
             gtk_widget_remove_css_class(g_page1_data->update_check_label, "dim-label");
             gtk_widget_add_css_class(g_page1_data->update_check_label, "error");
             gtk_widget_set_visible(g_page1_data->update_check_label, TRUE);
@@ -490,9 +606,7 @@ static void on_update_check_done(GObject *source, GAsyncResult *result,
         g_page1_data->update_check_done = TRUE;
         if (g_page1_data->update_check_label) {
             gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-                i18n_t("¡Hay una actualización disponible!",
-                       "An update is available!",
-                       "Доступно обновление!"));
+                i18n_t("¡Hay una actualización disponible!"));
             gtk_widget_remove_css_class(g_page1_data->update_check_label, "dim-label");
             gtk_widget_add_css_class(g_page1_data->update_check_label, "warning");
             gtk_widget_set_visible(g_page1_data->update_check_label, TRUE);
@@ -501,15 +615,11 @@ static void on_update_check_done(GObject *source, GAsyncResult *result,
         if (root && GTK_IS_WINDOW(root)) {
             AdwAlertDialog *dlg = ADW_ALERT_DIALOG(
                 adw_alert_dialog_new(
-                    i18n_t("Actualización Disponible",
-                           "Update Available",
-                           "Доступно обновление"),
-                    i18n_t("Se encontraron nuevas actualizaciones de Arcris.\n¿Desea actualizar ahora?",
-                           "New updates for Arcris were found.\nDo you want to update now?",
-                           "Найдены новые обновления Arcris.\nХотите обновить сейчас?")));
+                    i18n_t("Actualización Disponible"),
+                    i18n_t("Se encontraron nuevas actualizaciones de Arcris.\n¿Desea actualizar ahora?")));
             adw_alert_dialog_add_responses(dlg,
-                "cancel", i18n_t("Cancelar", "Cancel", "Отмена"),
-                "update", i18n_t("Actualizar", "Update", "Обновить"),
+                "cancel", i18n_t("Cancelar"),
+                "update", i18n_t("Actualizar"),
                 NULL);
             adw_alert_dialog_set_response_appearance(dlg, "update",
                                                      ADW_RESPONSE_SUGGESTED);
@@ -520,7 +630,7 @@ static void on_update_check_done(GObject *source, GAsyncResult *result,
     } else {
         if (g_page1_data->update_check_label) {
             gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-                               "Arcris está al día ✓");
+                               i18n_t("Arcris está al día ✓"));
             gtk_widget_remove_css_class(g_page1_data->update_check_label, "dim-label");
             gtk_widget_add_css_class(g_page1_data->update_check_label, "success");
             gtk_widget_set_visible(g_page1_data->update_check_label, TRUE);
@@ -543,6 +653,9 @@ void page1_start_update_check(void)
     // Activar modo actualización: bloquea update_internet_ui
     g_page1_data->is_update_mode = TRUE;
 
+    // Durante la búsqueda/instalación el monitoreo no hace nada útil
+    page1_stop_internet_monitoring();
+
     // Preparar UI para modo búsqueda
     if (g_page1_data->internet_label)
         gtk_widget_set_visible(g_page1_data->internet_label, FALSE);
@@ -552,9 +665,7 @@ void page1_start_update_check(void)
         gtk_widget_set_visible(g_page1_data->start_button, FALSE);
     if (g_page1_data->update_check_label) {
         gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-            i18n_t("Buscando actualizaciones desde repositorio del proyecto...",
-                   "Searching for updates from the project repository...",
-                   "Поиск обновлений из репозитория проекта..."));
+            i18n_t("Buscando actualizaciones desde repositorio del proyecto..."));
         gtk_widget_remove_css_class(g_page1_data->update_check_label, "error");
         gtk_widget_remove_css_class(g_page1_data->update_check_label, "warning");
         gtk_widget_remove_css_class(g_page1_data->update_check_label, "success");
@@ -566,11 +677,14 @@ void page1_start_update_check(void)
 
     // Lanzar git ls-remote de forma asíncrona
     GError *error = NULL;
-    GSubprocess *proc = g_subprocess_new(
-        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
-        &error,
+    GSubprocessLauncher *launcher = g_subprocess_launcher_new(
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+    // Nunca pedir credenciales por terminal: la app no tiene dónde mostrarlas
+    g_subprocess_launcher_setenv(launcher, "GIT_TERMINAL_PROMPT", "0", TRUE);
+    GSubprocess *proc = g_subprocess_launcher_spawn(launcher, &error,
         "git", "ls-remote", ARCRIS_REMOTE_URL, "HEAD",
         NULL);
+    g_object_unref(launcher);
 
     if (!proc) {
         g_warning("No se pudo lanzar git ls-remote: %s",
@@ -580,14 +694,21 @@ void page1_start_update_check(void)
             gtk_widget_set_visible(g_page1_data->spinner, FALSE);
         if (g_page1_data->update_check_label) {
             gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-                i18n_t("Error: git no encontrado en el sistema",
-                       "Error: git not found on the system",
-                       "Ошибка: git не найден в системе"));
+                i18n_t("Error: git no encontrado en el sistema"));
             gtk_widget_remove_css_class(g_page1_data->update_check_label, "dim-label");
             gtk_widget_add_css_class(g_page1_data->update_check_label, "error");
         }
+        // Sin git no se puede comprobar: volver al modo normal para que
+        // aparezca el botón Iniciar en lugar de quedarse bloqueado.
+        g_page1_data->update_check_done = TRUE;
+        g_page1_data->is_update_mode = FALSE;
+        page1_start_internet_monitoring();
         return;
     }
+
+    g_update_check_timeout_id = g_timeout_add_seconds_full(
+        G_PRIORITY_DEFAULT, UPDATE_CHECK_TIMEOUT_SECONDS,
+        on_update_check_timeout, g_object_ref(proc), g_object_unref);
 
     g_subprocess_communicate_utf8_async(proc, NULL, NULL, on_update_check_done, NULL);
 }
@@ -601,7 +722,12 @@ void page1_cleanup(Page1Data *data)
     
     // Detener monitoreo de internet
     page1_stop_internet_monitoring();
-    
+
+    if (g_update_check_timeout_id > 0) {
+        g_source_remove(g_update_check_timeout_id);
+        g_update_check_timeout_id = 0;
+    }
+
     // Liberar memoria
     if (g_page1_data) {
         g_free(g_page1_data);

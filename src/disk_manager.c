@@ -1,6 +1,5 @@
 #include "disk_manager.h"
 #include "variables_utils.h"
-#include "partitionmanual.h"
 #include "page3.h"
 #include "config.h"
 #include <string.h>
@@ -193,6 +192,26 @@ disk_manager_init(DiskManager *manager, GtkBuilder *builder)
     return TRUE;
 }
 
+// Tamaño en unidades decimales, como lo anuncia el fabricante:
+// 240057409536 bytes -> "240 GB"; 2000398934016 bytes -> "2 TB".
+static gchar *
+disk_manager_format_decimal_size(guint64 bytes)
+{
+    gdouble gb = bytes / 1e9;
+
+    if (gb < 1000.0)
+        return g_strdup_printf("%.0f GB", gb);
+
+    gdouble tb = gb / 1000.0;
+    gdouble nearest = (gdouble)(guint64)(tb + 0.5);
+    gdouble diff = tb - nearest;
+    if (diff < 0) diff = -diff;
+
+    // "2 TB" si es prácticamente un número entero; si no, un decimal
+    return (diff < 0.05) ? g_strdup_printf("%.0f TB", nearest)
+                         : g_strdup_printf("%.1f TB", tb);
+}
+
 // Función para poblar la lista de discos
 void
 disk_manager_populate_list(DiskManager *manager)
@@ -235,13 +254,18 @@ disk_manager_populate_list(DiskManager *manager)
 
             // Solo mostrar dispositivos principales (no particiones)
             if (device_path && size > 0) {
-                const gchar *device_name = g_path_get_basename(device_path);
+                gchar *device_name = g_path_get_basename(device_path);
+                gboolean is_main = disk_manager_is_main_device(device_name);
+                g_free(device_name);
 
-                if (disk_manager_is_main_device(device_name)) {
-                    // Crear descripción para mostrar: /dev/sda - XX.X GB
-                    gchar *display_text = g_strdup_printf("%s - %.0f GiB",
-                                                        device_path,
-                                                        size / 1073741824.0);
+                if (is_main) {
+                    // Descripción para mostrar: "/dev/sda - 240 GB". Se usan
+                    // unidades decimales (1 GB = 1000^3 bytes), las mismas de
+                    // la etiqueta del fabricante. Es solo texto: los tamaños
+                    // que se guardan para la instalación van siempre en MiB.
+                    gchar *size_text = disk_manager_format_decimal_size(size);
+                    gchar *display_text = g_strdup_printf("%s - %s", device_path, size_text);
+                    g_free(size_text);
 
                     gtk_string_list_append(manager->disk_store, display_text);
                     gtk_string_list_append(manager->disk_paths, device_path);
@@ -265,7 +289,7 @@ disk_manager_populate_list(DiskManager *manager)
 
         // Si hay un disco previamente seleccionado, intentar encontrarlo en la lista
         if (manager->selected_disk_path) {
-            for (guint i = 0; i < disk_count; i++) {
+            for (guint i = 0; i < (guint)disk_count; i++) {
                 const gchar *disk_path = gtk_string_list_get_string(manager->disk_paths, i);
                 if (disk_path && g_strcmp0(disk_path, manager->selected_disk_path) == 0) {
                     adw_combo_row_set_selected(manager->disk_combo, i);
@@ -310,16 +334,29 @@ disk_manager_refresh(DiskManager *manager)
 
     LOG_INFO("Actualizando lista de discos...");
 
-    // Limpiar selección actual
-    adw_combo_row_set_selected(manager->disk_combo, GTK_INVALID_LIST_POSITION);
+    // Repoblar con el handler bloqueado: vaciar la lista cambia la selección
+    // y, sin bloquear, se perdería el disco elegido y se reescribiría
+    // variables.sh varias veces.
+    gchar *previous = g_strdup(manager->selected_disk_path);
 
-
-    // Actualizar la lista
+    g_signal_handlers_block_by_func(manager->disk_combo,
+                                    on_disk_manager_selection_changed, manager);
     disk_manager_populate_list(manager);
 
-    // Notificar actualización a partitionmanual y page3
-    partitionmanual_refresh_partitions();
-    page3_refresh_partitions();
+    // Si ya no queda ningún disco, limpiar la selección guardada
+    if (g_list_model_get_n_items(G_LIST_MODEL(manager->disk_paths)) == 0 &&
+        manager->selected_disk_path) {
+        g_clear_pointer(&manager->selected_disk_path, g_free);
+        disk_manager_save_to_variables(manager);
+    }
+    g_signal_handlers_unblock_by_func(manager->disk_combo,
+                                      on_disk_manager_selection_changed, manager);
+
+    if (g_strcmp0(previous, manager->selected_disk_path) != 0) {
+        // El disco anterior desapareció: avisar del nuevo (o de ninguno)
+        page3_on_disk_changed(manager->selected_disk_path);
+    }
+    g_free(previous);
 }
 
 // Obtener disco seleccionado
@@ -368,8 +405,7 @@ on_disk_manager_selection_changed(GObject *object, GParamSpec *pspec, gpointer u
             // Guardar la selección en variables.sh
             disk_manager_save_to_variables(manager);
 
-            // Notificar cambio de disco a partitionmanual y page3
-            partitionmanual_on_disk_changed(device_path);
+            // Notificar cambio de disco a page3
             page3_on_disk_changed(device_path);
         }
     } else {
@@ -381,8 +417,7 @@ on_disk_manager_selection_changed(GObject *object, GParamSpec *pspec, gpointer u
         // Guardar el estado vacío en variables.sh
         disk_manager_save_to_variables(manager);
 
-        // Notificar limpieza de disco a partitionmanual y page3
-        partitionmanual_on_disk_changed(NULL);
+        // Notificar limpieza de disco a page3
         page3_on_disk_changed(NULL);
     }
 }
@@ -426,44 +461,20 @@ disk_manager_load_from_variables(DiskManager *manager)
 {
     if (!manager) return FALSE;
 
-    gchar *bash_file_path = g_build_filename(".", "data", "bash", "variables.sh", NULL);
-    FILE *file = fopen(bash_file_path, "r");
-
-    if (!file) {
-        LOG_INFO("Archivo de variables no encontrado, usando valores por defecto");
-        g_free(bash_file_path);
+    gchar *value = vars_get("SELECTED_DISK");
+    if (!value) {
+        LOG_INFO("SELECTED_DISK no definido, usando valores por defecto");
         return FALSE;
     }
 
-    char line[1024];
-    while (fgets(line, sizeof(line), file)) {
-        // Remover salto de línea
-        line[strcspn(line, "\n")] = 0;
-
-        // Buscar la variable SELECTED_DISK
-        if (g_str_has_prefix(line, "SELECTED_DISK=")) {
-            char *value = line + 14; // Saltar "SELECTED_DISK="
-
-            // Remover comillas si existen
-            if (value[0] == '"' && strlen(value) > 1 && value[strlen(value)-1] == '"') {
-                value[strlen(value)-1] = 0;
-                value++;
-            }
-
-            // Solo cargar si el valor no está vacío
-            if (strlen(value) > 0) {
-                g_free(manager->selected_disk_path);
-                manager->selected_disk_path = g_strdup(value);
-                LOG_INFO("Disco cargado desde variables: %s", value);
-
-                // Nota: La sincronización con el ComboRow se hace en disk_manager_populate_list()
-                // ya que necesitamos que la lista esté poblada primero
-            }
-            break;
-        }
+    // Solo cargar si el valor no está vacío. La sincronización con el
+    // ComboRow se hace en disk_manager_populate_list().
+    if (*value) {
+        g_free(manager->selected_disk_path);
+        manager->selected_disk_path = value;
+        LOG_INFO("Disco cargado desde variables: %s", value);
+    } else {
+        g_free(value);
     }
-
-    fclose(file);
-    g_free(bash_file_path);
     return TRUE;
 }
