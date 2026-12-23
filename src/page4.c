@@ -390,8 +390,8 @@ void on_page4_username_changed(AdwEntryRow *entry, gpointer user_data)
 
     page4_validate_username(data);
 
-    // No se guarda en cada pulsación: variables.sh se escribe cuando el
-    // formulario pasa a ser válido y al salir de la página (page4_on_leave).
+    // El guardado lo hace page4_update_next_button_state (llamada por la
+    // validación) mientras el formulario sea válido, y page4_on_leave al salir.
 }
 
 // Callback para cambios en el campo de hostname
@@ -458,22 +458,12 @@ void page4_update_next_button_state(Page4Data *data)
         gboolean form_valid = page4_is_form_valid(data);
         gtk_widget_set_sensitive(next_button, form_valid);
 
-        // Variable estática para rastrear el estado anterior del botón
-        static gboolean previous_button_state = FALSE;
-
-        if (form_valid) {
-            // Guardar variables solo cuando el botón pase de desactivado a activado
-            if (!previous_button_state) {
-                if (page4_save_user_data(data)) {
-                    LOG_INFO("Variables de usuario guardadas automáticamente");
-                } else {
-                    LOG_WARNING("Error al guardar variables de usuario");
-                }
-            }
-        }
-
-        // Actualizar el estado anterior
-        previous_button_state = form_valid;
+        // Mientras el formulario sea válido se guarda en cada cambio (el
+        // estado vive en memoria, no cuesta nada). Antes solo se guardaba en el
+        // momento de pasar a válido: si después se seguía escribiendo el
+        // nombre, quedaba guardado a medias («q» en lugar de «qwe»).
+        if (form_valid && !page4_save_user_data(data))
+            LOG_WARNING("Error al guardar variables de usuario");
     } else {
         LOG_WARNING("No se pudo encontrar el botón siguiente");
     }

@@ -217,6 +217,13 @@ void carousel_navigate_to_page(CarouselManager *manager, guint page_index)
         guint old_page = manager->current_page;
         if (old_page != page_index)
             carousel_remember_next_state(manager);
+
+        // Al salir de la página 4 (índice 3) con «Siguiente» o «Anterior» se
+        // guardan los datos de usuario tal como están AHORA. Hay que hacerlo
+        // aquí: más abajo current_page ya cambia, y cuando el carrusel avisa
+        // del cambio de página ya no se sabe que se venía de la 4.
+        if (old_page == 3 && page_index != 3)
+            page4_on_leave();
         adw_carousel_scroll_to(manager->carousel, target_page, CAROUSEL_ANIMATION_DURATION);
         manager->current_page = page_index;
         

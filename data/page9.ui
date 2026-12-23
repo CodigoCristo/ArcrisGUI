@@ -71,21 +71,24 @@
           </object>
         </child>
 
-        <!-- Contenedor de botones: uno debajo de otro, todos del mismo ancho -->
+        <!-- Botones en dos filas:  Apagar · Reiniciar  /  Ver registro · Salir -->
         <child>
-          <object class="GtkBox">
-            <property name="orientation">vertical</property>
+          <object class="GtkGrid">
             <property name="halign">center</property>
             <property name="valign">center</property>
-            <property name="spacing">12</property>
-            <property name="width-request">260</property>
-
-            <!-- Botón Apagar (ROJO OSCURO) -->
+            <property name="row-spacing">12</property>
+            <property name="column-spacing">16</property>
+            <property name="column-homogeneous">true</property>
             <child>
               <object class="GtkButton" id="shutdown_button">
                 <property name="label">Apagar</property>
                 <property name="height-request">48</property>
+                <property name="width-request">200</property>
                 <property name="tooltip-text">Apagar el sistema ahora</property>
+                <layout>
+                  <property name="column">0</property>
+                  <property name="row">0</property>
+                </layout>
                 <style>
                   <class name="pill"/>
                   <class name="shutdown-button"/>
@@ -93,42 +96,51 @@
                 </style>
               </object>
             </child>
-
-            <!-- Botón Reiniciar (NARANJA) -->
             <child>
               <object class="GtkButton" id="restart_button">
                 <property name="label">Reiniciar</property>
                 <property name="height-request">48</property>
+                <property name="width-request">200</property>
                 <property name="tooltip-text">Reiniciar el sistema ahora</property>
+                <layout>
+                  <property name="column">1</property>
+                  <property name="row">0</property>
+                </layout>
                 <style>
                   <class name="pill"/>
                   <class name="restart-button"/>
                 </style>
               </object>
             </child>
-
-            <!-- Botón Salir (AZUL) -->
-            <child>
-              <object class="GtkButton" id="exit_button">
-                <property name="label">Salir</property>
-                <property name="height-request">48</property>
-                <property name="tooltip-text">Salir del instalador</property>
-                <style>
-                  <class name="pill"/>
-                  <class name="exit-button"/>
-                  <class name="suggested-action"/>
-                </style>
-              </object>
-            </child>
-
-            <!-- Botón Ver registro (neutro) -->
             <child>
               <object class="GtkButton" id="log_button">
                 <property name="label">Ver registro</property>
                 <property name="height-request">48</property>
+                <property name="width-request">200</property>
                 <property name="tooltip-text">Ver el registro completo de la instalación</property>
+                <layout>
+                  <property name="column">0</property>
+                  <property name="row">1</property>
+                </layout>
                 <style>
                   <class name="pill"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="exit_button">
+                <property name="label">Salir</property>
+                <property name="height-request">48</property>
+                <property name="width-request">200</property>
+                <property name="tooltip-text">Salir del instalador</property>
+                <layout>
+                  <property name="column">1</property>
+                  <property name="row">1</property>
+                </layout>
+                <style>
+                  <class name="pill"/>
+                  <class name="exit-button"/>
+                  <class name="suggested-action"/>
                 </style>
               </object>
             </child>
