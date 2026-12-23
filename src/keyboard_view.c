@@ -968,7 +968,7 @@ static void view_setup_compose(KeyboardView *view)
         view->compose = xkb_compose_state_new(view->compose_table, XKB_COMPOSE_STATE_NO_FLAGS);
 }
 
-/* Tamaño inicial de la ventana: hasta 1152 de ancho o el 69% de la pantalla,
+/* Tamaño inicial de la ventana: hasta 1325 de ancho o el 79% de la pantalla,
  * lo que sea menor; el alto sale de la proporción del teclado más la cabecera,
  * el campo de texto y la leyenda. Se puede agrandar o maximizar a mano. */
 static void view_default_size(GtkWidget *parent, int *width, int *height)
@@ -978,13 +978,13 @@ static void view_default_size(GtkWidget *parent, int *width, int *height)
     GdkDisplay *display = parent ? gtk_widget_get_display(parent) : gdk_display_get_default();
     GdkMonitor *monitor = (display && surface)
                         ? gdk_display_get_monitor_at_surface(display, surface) : NULL;
-    int max_w = 1152, max_h = 900;
+    int max_w = 1325, max_h = 900;
 
     if (monitor) {
         GdkRectangle area;
 
         gdk_monitor_get_geometry(monitor, &area);
-        max_w = MIN(max_w, (int)(area.width * 0.69));
+        max_w = MIN(max_w, (int)(area.width * 0.79));
         max_h = (int)(area.height * 0.90);
     }
 

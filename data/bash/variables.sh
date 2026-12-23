@@ -1,4 +1,4 @@
-KEYBOARD_LAYOUT="latam"
+KEYBOARD_LAYOUT="es"
 KEYMAP_TTY="la-latin1"
 TIMEZONE="America/Lima"
 LOCALE="es_PE.UTF-8"

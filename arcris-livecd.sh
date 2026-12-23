@@ -14,7 +14,7 @@
 # Variables opcionales:
 #   ARCRIS_RAMA      rama a descargar (test)
 #   ARCRIS_CARPETA   dónde descargarla (/root/ArcrisGUI)
-#   ARCRIS_CURSOR    tamaño del puntero del ratón: 24, 32, 48, 64 o 96 (32)
+#   ARCRIS_CURSOR    tamaño del puntero del ratón, en píxeles (42)
 #
 # La máquina virtual necesita unos 4GB de RAM: en un LiveCD todo lo que se
 # instala vive en la memoria.
@@ -24,7 +24,7 @@ set -u
 ARCRIS_REPO="${ARCRIS_REPO:-https://github.com/CodigoCristo/ArcrisGUI.git}"
 ARCRIS_RAMA="${ARCRIS_RAMA:-test}"
 ARCRIS_CARPETA="${ARCRIS_CARPETA:-/root/ArcrisGUI}"
-ARCRIS_CURSOR="${ARCRIS_CURSOR:-32}"
+ARCRIS_CURSOR="${ARCRIS_CURSOR:-42}"
 
 # ── Paquetes ───────────────────────────────────────────────────────────────────
 # El programa es GTK4 + libadwaita puro: no usa Qt, GTK3 ni ningún visor externo
@@ -131,16 +131,25 @@ paso "Abriendo el instalador"
 if [ "$HAY_GRAFICO" = true ]; then
     ./build/src/arcris
 else
-    # Barras de título oscuras para las ventanas que no dibujan la suya: el
-    # tema por defecto de openbox es azul claro.
+    # Configuración de openbox para el instalador, a partir de la que trae:
+    #   - tema oscuro (Onyx) para las barras de título; el de serie es azul claro
+    #   - sin menú de escritorio: se quita lo que abren el clic derecho y el clic
+    #     central sobre el fondo (el menú «Applications» y la lista de ventanas)
+    #   - un solo escritorio: con los cuatro de serie, girar la rueda sobre el
+    #     fondo cambiaba de escritorio y el instalador desaparecía de la vista
     OPENBOX_RC="$(mktemp /tmp/arcris-openbox.XXXXXX)"
-    if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Onyx/openbox-3 ]; then
-        # Solo el primer <name> de la sección <theme>: los siguientes son fuentes
-        awk '/<theme>/ { en_tema = 1 }
-             en_tema && !hecho && /<name>/ { sub(/<name>[^<]*<\/name>/, "<name>Onyx</name>"); hecho = 1 }
-             { print }' /etc/xdg/openbox/rc.xml > "$OPENBOX_RC"
-    else
-        cp /etc/xdg/openbox/rc.xml "$OPENBOX_RC" 2>/dev/null || true
+    if [ -f /etc/xdg/openbox/rc.xml ]; then
+        awk -v tema="$([ -d /usr/share/themes/Onyx/openbox-3 ] && echo Onyx)" '
+            /<context name="Root">/ { en_raiz = 1 }
+            en_raiz                 { if (/<\/context>/) en_raiz = 0; next }
+            /<theme>/               { en_tema = 1 }
+            en_tema && tema != "" && !hecho && /<name>/ {
+                sub(/<name>[^<]*<\/name>/, "<name>" tema "</name>"); hecho = 1
+            }
+            /<desktops>/            { en_escritorios = 1 }
+            /<\/desktops>/          { en_escritorios = 0 }
+            en_escritorios          { sub(/<number>[0-9]+<\/number>/, "<number>1</number>") }
+            { print }' /etc/xdg/openbox/rc.xml > "$OPENBOX_RC"
     fi
 
     XINITRC="$(mktemp /tmp/arcris-xinitrc.XXXXXX)"
