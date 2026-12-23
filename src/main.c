@@ -189,6 +189,20 @@ static void activate_cb(GtkApplication *app)
 
     LOG_INFO("Iniciando aplicación %s v%s", arcris_get_app_name(), arcris_get_app_version());
 
+    // Con gestores de ventanas de X11 que no reservan sitio para la sombra de
+    // las ventanas de GTK (openbox, i3…), la sombra queda recortada y solo se
+    // ve un resto oscuro en cada esquina redondeada: parece que el borde no
+    // cierra. Quien lanza el programa en un entorno así (arcris-livecd.sh) lo
+    // indica con ARCRIS_SIN_SOMBRA=1 y las ventanas se dibujan sin sombra.
+    if (g_strcmp0(g_getenv("ARCRIS_SIN_SOMBRA"), "1") == 0) {
+        GtkCssProvider *sin_sombra = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(sin_sombra,
+            "window.csd, window.csd:backdrop { box-shadow: none; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+            GTK_STYLE_PROVIDER(sin_sombra), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(sin_sombra);
+    }
+
     // Configurar tema de iconos personalizados para recoloreado automático
     GtkIconTheme *icon_theme = gtk_icon_theme_get_for_display(gdk_display_get_default());
     if (icon_theme) {

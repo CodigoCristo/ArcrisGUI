@@ -66,7 +66,7 @@ void window_system_cleanup(WindowSystemData *data)
     if (!data) return;
 
     if (data->window && data->is_visible) {
-        gtk_window_close(GTK_WINDOW(data->window));
+        gtk_widget_set_visible(GTK_WIDGET(data->window), FALSE);
     }
 
     if (data->builder) {
@@ -158,9 +158,16 @@ void window_system_setup_widgets(WindowSystemData *data)
     LOG_INFO("Widgets configurados");
 }
 
+static gboolean on_system_close_request(GtkWindow *window, gpointer user_data);
+
 void window_system_connect_signals(WindowSystemData *data)
 {
     if (!data) return;
+
+    // Cerrar la ventana desde fuera (Alt+F4, gestor de ventanas) también guarda
+    if (data->window)
+        g_signal_connect(data->window, "close-request",
+                         G_CALLBACK(on_system_close_request), data);
 
     // Conectar botones del header
     if (data->close_button) {
@@ -219,7 +226,7 @@ void window_system_hide(WindowSystemData *data)
 {
     if (!data || !data->window) return;
 
-    gtk_window_close(GTK_WINDOW(data->window));
+    gtk_widget_set_visible(GTK_WIDGET(data->window), FALSE);
     data->is_visible = FALSE;
 
     LOG_INFO("Ventana del sistema ocultada");
@@ -250,8 +257,20 @@ void on_system_close_button_clicked(GtkButton *button, gpointer user_data)
     WindowSystemData *data = (WindowSystemData *)user_data;
     if (!data) return;
 
-    window_system_hide(data);
-    LOG_INFO("Ventana del sistema cerrada por el usuario");
+    // «Cerrar» guarda igual que «Guardar». Antes descartaba lo elegido sin
+    // avisar, y lo que se había marcado no llegaba a instalarse.
+    on_system_save_button_clicked(button, user_data);
+
+    // Si no se pudo guardar, «Guardar» deja la ventana abierta; «Cerrar» cierra siempre
+    if (data->window && gtk_widget_get_visible(GTK_WIDGET(data->window)))
+        window_system_hide(data);
+}
+
+// Cierre de la ventana desde fuera (Alt+F4, gestor de ventanas): también guarda
+static gboolean on_system_close_request(GtkWindow *window, gpointer user_data)
+{
+    on_system_close_button_clicked(NULL, user_data);
+    return TRUE;    // la ventana ya está oculta: que GTK no haga nada más
 }
 
 void on_system_save_button_clicked(GtkButton *button, gpointer user_data)

@@ -136,9 +136,16 @@ void window_hardware_setup_widgets(WindowHardwareData *data)
     LOG_INFO("Widgets configurados");
 }
 
+static gboolean on_hardware_close_request(GtkWindow *window, gpointer user_data);
+
 void window_hardware_connect_signals(WindowHardwareData *data)
 {
     if (!data) return;
+
+    // Cerrar la ventana desde fuera (Alt+F4, gestor de ventanas) también guarda
+    if (data->window)
+        g_signal_connect(data->window, "close-request",
+                         G_CALLBACK(on_hardware_close_request), data);
 
     // Conectar señales de botones
     if (data->close_button) {
@@ -806,11 +813,23 @@ void window_hardware_update_audio_description(WindowHardwareData *data, const ch
 // Callbacks de botones
 void on_hardware_close_button_clicked(GtkButton *button, gpointer user_data)
 {
-    WindowHardwareData *data = (WindowHardwareData*)user_data;
+    WindowHardwareData *data = (WindowHardwareData *)user_data;
     if (!data) return;
 
-    window_hardware_hide(data);
-    LOG_INFO("Ventana de hardware cerrada por el usuario");
+    // «Cerrar» guarda igual que «Guardar». Antes descartaba lo elegido sin
+    // avisar, y lo que se había marcado no llegaba a instalarse.
+    on_hardware_save_button_clicked(button, user_data);
+
+    // Si no se pudo guardar, «Guardar» deja la ventana abierta; «Cerrar» cierra siempre
+    if (data->window && gtk_widget_get_visible(GTK_WIDGET(data->window)))
+        window_hardware_hide(data);
+}
+
+// Cierre de la ventana desde fuera (Alt+F4, gestor de ventanas): también guarda
+static gboolean on_hardware_close_request(GtkWindow *window, gpointer user_data)
+{
+    on_hardware_close_button_clicked(NULL, user_data);
+    return TRUE;    // la ventana ya está oculta: que GTK no haga nada más
 }
 
 void on_hardware_save_button_clicked(GtkButton *button, gpointer user_data)

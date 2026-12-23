@@ -173,6 +173,10 @@ fi
 # transparencia que GTK necesita para dibujar ventanas y menús redondeados.
 picom --config /dev/null --backend xrender >/dev/null 2>&1 &
 sleep 1
+# openbox no reserva sitio para la sombra de las ventanas de GTK: quedaría
+# recortada, como una mancha oscura en cada esquina redondeada. Sin sombra el
+# borde cierra limpio.
+export ARCRIS_SIN_SOMBRA=1
 cd "$ARCRIS_CARPETA" && ./build/src/arcris
 EOF
     chmod +x "$XINITRC"

@@ -258,6 +258,9 @@ se avisa y GRUB queda con su menú de texto.
   pantalla mide 1440 de alto o más (`/sys/class/graphics/fb*/virtual_size`); en ese
   caso y en cualquier UEFI con resolución conocida, `GRUB_GFXMODE` pasa a ser
   `ANCHOxALTO,auto`. En BIOS se deja el `GRUB_GFXMODE` de serie.
+  El tema no lleva logo (a baja resolución tapaba el menú) y el menú mide lo mismo en
+  píxeles en cualquier pantalla, para que los nombres no se corten cuando GRUB arranca
+  a 640x480 u 800x600, como pasa en algunas máquinas con BIOS.
 - **Entradas.** `GRUB_DISABLE_BOOTNEXT=true` quita las entradas «(EFI BootNext)» que
   añade `/etc/grub.d/31_efi_bootnext`. «Advanced options» y «UEFI Firmware Settings»
   se quedan.

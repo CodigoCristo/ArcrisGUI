@@ -243,18 +243,31 @@ static void extras_apply_save(GString *content, gpointer user_data)
         adw_switch_row_get_active(data->flatpak_switch) ? "true" : "false", "INSTALL_PARU");
 }
 
+/* Guarda lo elegido y oculta la ventana. Se sale siempre por aquí, sea con
+ * «Guardar», con «Cerrar» o cerrando la ventana desde el gestor de ventanas:
+ * antes solo guardaba «Guardar», y quien elegía algo y pulsaba «Cerrar» lo
+ * perdía sin darse cuenta (p. ej. LightDM, que luego no se instalaba). */
+static void extras_save_and_hide(WindowExtrasData *data)
+{
+    vars_update(extras_apply_save, data);
+    LOG_INFO("Extras guardados en variables.sh");
+    gtk_widget_set_visible(GTK_WIDGET(data->window), FALSE);
+}
+
 static void on_extras_close_clicked(GtkButton *button, gpointer user_data)
 {
-    WindowExtrasData *data = user_data;
-    gtk_widget_set_visible(GTK_WIDGET(data->window), FALSE);
+    extras_save_and_hide(user_data);
+}
+
+static gboolean on_extras_close_request(GtkWindow *window, gpointer user_data)
+{
+    extras_save_and_hide(user_data);
+    return TRUE;    /* ya está oculta: que GTK no haga nada más */
 }
 
 static void on_extras_save_clicked(GtkButton *button, gpointer user_data)
 {
-    WindowExtrasData *data = user_data;
-    vars_update(extras_apply_save, data);
-    LOG_INFO("Extras guardados en variables.sh");
-    gtk_widget_set_visible(GTK_WIDGET(data->window), FALSE);
+    extras_save_and_hide(user_data);
 }
 
 static WindowExtrasData *window_extras_new(void)
@@ -292,6 +305,7 @@ static WindowExtrasData *window_extras_new(void)
 
     g_signal_connect(data->close_button, "clicked", G_CALLBACK(on_extras_close_clicked), data);
     g_signal_connect(data->save_button,  "clicked", G_CALLBACK(on_extras_save_clicked),  data);
+    g_signal_connect(data->window, "close-request", G_CALLBACK(on_extras_close_request), data);
 
     window_extras_update_language(data);
     return data;

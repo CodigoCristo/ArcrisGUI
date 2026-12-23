@@ -179,9 +179,16 @@ void window_program_extra_setup_textview(WindowProgramExtraData *data)
     LOG_INFO("TextView principal de programas extra configurado");
 }
 
+static gboolean on_program_extra_close_request(GtkWindow *window, gpointer user_data);
+
 void window_program_extra_connect_signals(WindowProgramExtraData *data)
 {
     if (!data) return;
+
+    // Cerrar la ventana desde fuera (Alt+F4, gestor de ventanas) también guarda
+    if (data->window)
+        g_signal_connect(data->window, "close-request",
+                         G_CALLBACK(on_program_extra_close_request), data);
     
     // Conectar señales de botones
     if (data->close_button) {
@@ -422,11 +429,23 @@ void window_program_extra_set_programs_text(WindowProgramExtraData *data, const 
 
 void on_program_extra_close_button_clicked(GtkButton *button, gpointer user_data)
 {
-    WindowProgramExtraData *data = (WindowProgramExtraData*)user_data;
+    WindowProgramExtraData *data = (WindowProgramExtraData *)user_data;
     if (!data) return;
-    
-    LOG_INFO("Cerrando ventana de programas extra");
-    window_program_extra_hide(data);
+
+    // «Cerrar» guarda igual que «Guardar». Antes descartaba lo elegido sin
+    // avisar, y lo que se había marcado no llegaba a instalarse.
+    on_program_extra_save_button_clicked(button, user_data);
+
+    // Si no se pudo guardar, «Guardar» deja la ventana abierta; «Cerrar» cierra siempre
+    if (data->window && gtk_widget_get_visible(GTK_WIDGET(data->window)))
+        window_program_extra_hide(data);
+}
+
+// Cierre de la ventana desde fuera (Alt+F4, gestor de ventanas): también guarda
+static gboolean on_program_extra_close_request(GtkWindow *window, gpointer user_data)
+{
+    on_program_extra_close_button_clicked(NULL, user_data);
+    return TRUE;    // la ventana ya está oculta: que GTK no haga nada más
 }
 
 void on_program_extra_save_button_clicked(GtkButton *button, gpointer user_data)

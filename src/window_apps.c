@@ -262,9 +262,16 @@ void window_apps_setup_search(WindowAppsData *data)
     LOG_INFO("Búsqueda de utilities apps configurada");
 }
 
+static gboolean on_apps_close_request(GtkWindow *window, gpointer user_data);
+
 void window_apps_connect_signals(WindowAppsData *data)
 {
     if (!data) return;
+
+    // Cerrar la ventana desde fuera (Alt+F4, gestor de ventanas) también guarda
+    if (data->window)
+        g_signal_connect(data->window, "close-request",
+                         G_CALLBACK(on_apps_close_request), data);
 
     // Conectar señales de botones
     if (data->close_button) {
@@ -914,11 +921,23 @@ void window_apps_set_selected_apps(WindowAppsData *data, GHashTable *apps)
 
 void on_apps_close_button_clicked(GtkButton *button, gpointer user_data)
 {
-    WindowAppsData *data = (WindowAppsData*)user_data;
+    WindowAppsData *data = (WindowAppsData *)user_data;
     if (!data) return;
 
-    LOG_INFO("Cerrando ventana de utilities apps");
-    window_apps_hide(data);
+    // «Cerrar» guarda igual que «Guardar». Antes descartaba lo elegido sin
+    // avisar, y lo que se había marcado no llegaba a instalarse.
+    on_apps_save_button_clicked(button, user_data);
+
+    // Si no se pudo guardar, «Guardar» deja la ventana abierta; «Cerrar» cierra siempre
+    if (data->window && gtk_widget_get_visible(GTK_WIDGET(data->window)))
+        window_apps_hide(data);
+}
+
+// Cierre de la ventana desde fuera (Alt+F4, gestor de ventanas): también guarda
+static gboolean on_apps_close_request(GtkWindow *window, gpointer user_data)
+{
+    on_apps_close_button_clicked(NULL, user_data);
+    return TRUE;    // la ventana ya está oculta: que GTK no haga nada más
 }
 
 void on_apps_save_button_clicked(GtkButton *button, gpointer user_data)

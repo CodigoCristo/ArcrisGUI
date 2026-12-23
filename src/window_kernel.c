@@ -135,9 +135,16 @@ void window_kernel_setup_widgets(WindowKernelData *data)
 }
 
 // Función para conectar señales
+static gboolean on_kernel_close_request(GtkWindow *window, gpointer user_data);
+
 void window_kernel_connect_signals(WindowKernelData *data)
 {
     if (!data) return;
+
+    // Cerrar la ventana desde fuera (Alt+F4, gestor de ventanas) también guarda
+    if (data->window)
+        g_signal_connect(data->window, "close-request",
+                         G_CALLBACK(on_kernel_close_request), data);
     
     // Conectar señales de botones
     if (data->close_button) {
@@ -193,7 +200,7 @@ void window_kernel_hide(WindowKernelData *data)
 {
     if (!data || !data->window) return;
     
-    gtk_window_close(data->window);
+    gtk_widget_set_visible(GTK_WIDGET(data->window), FALSE);
     
     LOG_INFO("WindowKernel ocultada");
 }
@@ -442,9 +449,22 @@ gboolean window_kernel_save_to_variables(WindowKernelData *data)
 void on_kernel_close_button_clicked(GtkButton *button, gpointer user_data)
 {
     WindowKernelData *data = (WindowKernelData *)user_data;
-    
-    LOG_INFO("Botón cerrar presionado en WindowKernel");
-    window_kernel_hide(data);
+    if (!data) return;
+
+    // «Cerrar» guarda igual que «Guardar». Antes descartaba lo elegido sin
+    // avisar, y lo que se había marcado no llegaba a instalarse.
+    on_kernel_save_button_clicked(button, user_data);
+
+    // Si no se pudo guardar, «Guardar» deja la ventana abierta; «Cerrar» cierra siempre
+    if (data->window && gtk_widget_get_visible(GTK_WIDGET(data->window)))
+        window_kernel_hide(data);
+}
+
+// Cierre de la ventana desde fuera (Alt+F4, gestor de ventanas): también guarda
+static gboolean on_kernel_close_request(GtkWindow *window, gpointer user_data)
+{
+    on_kernel_close_button_clicked(NULL, user_data);
+    return TRUE;    // la ventana ya está oculta: que GTK no haga nada más
 }
 
 void on_kernel_save_button_clicked(GtkButton *button, gpointer user_data)

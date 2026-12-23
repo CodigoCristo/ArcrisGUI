@@ -23,19 +23,14 @@ terminal-height: "80%"
     highlight_style = "avance_*.png"
 }
 
-+ image {
-    top = 13%
-    left = 50%-105
-    width = 210
-    height = 210
-    file = "logo.png"
-}
-
+# El menú mide lo mismo en píxeles en cualquier pantalla (la letra de GRUB
+# tampoco cambia de tamaño): así los nombres no se cortan en resoluciones bajas,
+# como los 640x480 con que GRUB arranca en algunas máquinas con BIOS.
 + boot_menu {
-    left = 31%
-    width = 38%
-    top = 50%
-    height = 34%
+    left = 50%-280
+    width = 560
+    top = 34%
+    height = 48%
     item_font = "Arcris Regular 20"
     selected_item_font = "Arcris Negrita Regular 20"
     item_color = "#b8b8bc"
