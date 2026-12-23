@@ -58,7 +58,8 @@ data/bash/
 │   └── 10-final.sh            Teclado, ayudantes, quitar yay, sudo definitivo, desmontar
 │
 ├── arranque/                  comun.sh, grub.sh, systemd-boot.sh, refind.sh, limine.sh,
-│                              otros-sistemas.sh (os-prober), plymouth.sh (animación de arranque)
+│                              otros-sistemas.sh (os-prober), plymouth.sh (animación de arranque),
+│                              grub-aspecto.sh (tema, entradas e iconos del menú de GRUB)
 ├── drivers/                   video.sh, audio.sh, wifi.sh, bluetooth.sh
 ├── escritorios/               comun.sh + un archivo por escritorio (13)
 │   └── wm/                    comun.sh + un archivo por gestor de ventanas (12)
@@ -239,6 +240,28 @@ Mismas órdenes que antes, más un caso nuevo: **BIOS + Limine** crea una partic
 - Si el gestor elegido no puede funcionar (rEFInd o systemd-boot en BIOS;
   systemd-boot o Limine sin `/boot` en FAT32) **se instala GRUB y se avisa**.
 - os-prober solo se usa con GRUB.
+
+### Aspecto de GRUB (`arranque/grub-aspecto.sh`)
+
+Lo carga `grub.sh` justo antes de generar `grub.cfg`. Es decoración: si algo falla
+se avisa y GRUB queda con su menú de texto.
+
+- **Tema.** `config/grub/` trae el tema de Arcris en dos tamaños, `arcris-1080p` y
+  `arcris-2k` (GRUB no agranda letras ni iconos con la resolución). Se copia uno a
+  `/boot/grub/themes/arcris` y se pone `GRUB_THEME`. El de 2K se usa en UEFI cuando la
+  pantalla mide 1440 de alto o más (`/sys/class/graphics/fb*/virtual_size`); en ese
+  caso y en cualquier UEFI con resolución conocida, `GRUB_GFXMODE` pasa a ser
+  `ANCHOxALTO,auto`. En BIOS se deja el `GRUB_GFXMODE` de serie.
+- **Entradas.** `GRUB_DISABLE_BOOTNEXT=true` quita las entradas «(EFI BootNext)» que
+  añade `/etc/grub.d/31_efi_bootnext`. «Advanced options» y «UEFI Firmware Settings»
+  se quedan.
+- **Iconos.** El tema pone icono según la clase de la entrada, y GRUB solo se la da
+  a la del sistema. `/usr/local/bin/arcris-grub-iconos` añade `--class advanced` y
+  `--class uefi-firmware` en `/etc/grub.d/10_linux` y `30_uefi-firmware`; un hook de
+  pacman (`/etc/pacman.d/hooks/arcris-grub-iconos.hook`) lo repite al actualizar `grub`.
+
+Los temas se generan con `tools/grub-temas/generar.py` y se capturan arrancando GRUB
+de verdad en QEMU con `tools/grub-temas/capturar.sh`.
 
 ### Plymouth (`arranque/plymouth.sh`)
 

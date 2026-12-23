@@ -96,6 +96,10 @@ else
         || fatal "Falló la instalación de GRUB BIOS"
 fi
 
+# Tema, entradas e iconos del menú (antes de generar grub.cfg, que los recoge)
+# shellcheck disable=SC1091
+source "$ARCRIS_DIR/arranque/grub-aspecto.sh"
+
 info "Generando configuración de GRUB..."
 en_chroot "grub-mkconfig -o /boot/grub/grub.cfg" || fatal "Falló la generación de grub.cfg"
 [ -f "/mnt/boot/grub/grub.cfg" ] || fatal "No se creó /boot/grub/grub.cfg"

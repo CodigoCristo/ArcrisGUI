@@ -40,6 +40,7 @@ PAQUETES=(
     libsoup3               # zona horaria e idioma por internet
     udisks2                # lista de discos y particiones
     libxkbcommon           # visor de teclado (xkbcommon + xkbregistry); ya lo trae GTK4
+    pcre2                  # buscador del registro de la instalación; ya lo trae GLib
     # Lo que el programa necesita al ejecutarse
     xorg-setxkbmap         # aplica al momento el teclado elegido
     noto-fonts-emoji       # emojis del registro de la instalación (📦 🔄 ✅…)

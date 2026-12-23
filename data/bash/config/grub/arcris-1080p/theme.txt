@@ -1,0 +1,72 @@
+# Arcris — tema de GRUB (arcris-1080p, pensado para 1920x1080)
+# Generado por tools/grub-temas/generar.py: los cambios hechos aquí a mano se
+# pierden al volver a generarlo.
+title-text: ""
+desktop-image: "background.png"
+desktop-image-scale-method: "stretch"
+desktop-color: "#333337"
+terminal-font: "Arcris Regular 14"
+terminal-left: "10%"
+terminal-top: "10%"
+terminal-width: "80%"
+terminal-height: "80%"
+
+# Cuenta atrás: una línea azul que avanza por el borde superior. La barra mide
+# 28 px (el mínimo de GRUB), pero solo llevan color sus 4 px de arriba.
++ progress_bar {
+    id = "__timeout__"
+    left = 0
+    width = 100%
+    top = 0
+    height = 28
+    bar_style = "linea_*.png"
+    highlight_style = "avance_*.png"
+}
+
++ image {
+    top = 13%
+    left = 50%-105
+    width = 210
+    height = 210
+    file = "logo.png"
+}
+
++ boot_menu {
+    left = 31%
+    width = 38%
+    top = 50%
+    height = 34%
+    item_font = "Arcris Regular 20"
+    selected_item_font = "Arcris Negrita Regular 20"
+    item_color = "#b8b8bc"
+    selected_item_color = "#ffffff"
+    item_height = 44
+    item_padding = 0
+    item_spacing = 8
+    icon_width = 32
+    icon_height = 32
+    item_icon_space = 14
+    selected_item_pixmap_style = "select_*.png"
+    scrollbar = false
+}
+
++ label {
+    id = "__timeout__"
+    top = 88%
+    left = 0
+    width = 100%
+    align = "center"
+    text = "Arranca solo en %d s"
+    font = "Arcris Regular 14"
+    color = "#8e8e93"
+}
+
++ label {
+    top = 94%
+    left = 0
+    width = 100%
+    align = "center"
+    text = "↑ ↓  elegir      Enter  arrancar      E  editar      C  consola"
+    font = "Arcris Regular 14"
+    color = "#1793d1"
+}

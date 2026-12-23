@@ -10,6 +10,8 @@ vte_dep = dependency('vte-2.91-gtk4', required: true)
 # Visor de teclado propio: símbolos de cada distribución (ya vienen con GTK4)
 xkbcommon = dependency('xkbcommon', required: true)
 xkbregistry = dependency('xkbregistry', required: true)
+# Buscador del registro de la instalación: opciones de búsqueda de VTE (ya lo trae VTE)
+pcre2 = dependency('libpcre2-8', required: true)
 
 
 # Incluir `arcris_resources_dep` directamente desde el ámbito global
@@ -31,6 +33,7 @@ executable('arcris',
     'disk_preview.c',
     'page8.c',
     'page9.c',
+    'log_viewer.c',
     'page10.c',
     'window_kernel.c',
     'window_hardware.c',
@@ -51,7 +54,7 @@ executable('arcris',
     'i18n.c'
   ],
   include_directories : include_directories('.', 'partition_manual'),
-  dependencies : [gtkdep, glib_dep, gio_dep, adwaita, libsoup, udisks2, vte_dep, xkbcommon, xkbregistry, arcris_resources_dep],
+  dependencies : [gtkdep, glib_dep, gio_dep, adwaita, libsoup, udisks2, vte_dep, xkbcommon, xkbregistry, pcre2, arcris_resources_dep],
   install : true,
   install_dir : get_option('bindir')
 )

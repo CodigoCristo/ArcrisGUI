@@ -53,10 +53,7 @@ Arcris 2.0 es un instalador gráfico moderno para Arch Linux, diseñado con GTK4
 sudo pacman -Syu
 
 # Instalar dependencias principales
-sudo pacman -S --needed base-devel meson ninja gtk4 libadwaita udisks2 vte4 glib2 networkmanager
-
-# Instalar tecla (dependencia requerida)
-sudo pacman -S tecla
+sudo pacman -S --needed base-devel meson ninja gtk4 libadwaita vte4 libsoup3 udisks2 libxkbcommon glib2 networkmanager
 
 # Dependencias opcionales pero recomendadas
 sudo pacman -S --needed git wget curl rsync
@@ -66,8 +63,9 @@ sudo pacman -S --needed git wget curl rsync
 
 - **Base**: `base-devel`, `meson`, `ninja`
 - **GTK/UI**: `gtk4`, `libadwaita`, `vte4`, `glib2`
+- **Red**: `libsoup3`
+- **Teclado**: `libxkbcommon` (el visor de teclado va integrado; no hace falta ningún programa externo)
 - **Disco/Sistema**: `udisks2`, `networkmanager`
-- **Requerida**: `tecla`
 
 ## 🚀 Instalación y Uso dentro de un LiveCD basado en Arch Linux
 
@@ -203,11 +201,6 @@ Arcris2/
 
 ### Problemas Comunes
 
-**Error: tecla no encontrado**
-```bash
-sudo pacman -S tecla
-```
-
 **Error de compilación GTK4**
 ```bash
 sudo pacman -S gtk4 libadwaita
@@ -230,7 +223,7 @@ export GTK_DEBUG=interactive
 
 1. Fork el proyecto
 2. Crea una rama para tu característica (`git checkout -b feature/NuevaCaracteristica`)
-3. Instala las dependencias: `sudo pacman -S tecla base-devel meson ninja gtk4 libadwaita`
+3. Instala las dependencias: `sudo pacman -S --needed base-devel meson ninja gtk4 libadwaita vte4 libsoup3 udisks2 libxkbcommon`
 4. Compila y prueba: `./dev.sh build test`
 5. Commit tus cambios (`git commit -m 'Agregar nueva característica'`)
 6. Push a la rama (`git push origin feature/NuevaCaracteristica`)
@@ -239,7 +232,6 @@ export GTK_DEBUG=interactive
 ### Guías de Desarrollo
 
 - Usa exclusivamente Arch Linux para desarrollo
-- Asegúrate de que `tecla` esté instalado antes de compilar
 - Ejecuta `./dev.sh test` antes de hacer commit
 - Sigue las convenciones de código GTK4/GLib
 - Todas las nuevas características deben incluir capturas de pantalla
