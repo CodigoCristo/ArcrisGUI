@@ -17,6 +17,9 @@ typedef struct {
     GtkWidget   *previous_button;
     GtkWidget   *next_button;
     char        *plain;         /* el registro sin códigos de color, para contar */
+    char        *screen_text;   /* el registro tal como lo muestra la terminal    */
+    guint        total;         /* coincidencias de la búsqueda actual            */
+    guint        current;       /* en cuál está (1 = la primera del registro)     */
 } LogViewer;
 
 static void viewer_free(gpointer data)
@@ -24,6 +27,7 @@ static void viewer_free(gpointer data)
     LogViewer *viewer = data;
 
     g_free(viewer->plain);
+    g_free(viewer->screen_text);
     g_free(viewer);
 }
 
@@ -89,7 +93,35 @@ static guint count_matches(const char *plain, const char *needle)
     return count;
 }
 
-static void viewer_show_count(LogViewer *viewer, guint count, gboolean searching)
+/* El texto del registro tal como lo tiene la terminal: es donde busca VTE.
+ * No es igual que el archivo: una barra de progreso de pacman se escribe
+ * cientos de veces en el archivo pero ocupa una sola línea en pantalla, y
+ * contando en el archivo saldrían coincidencias de más. Si la terminal aún
+ * no tiene el texto (no ha llegado a mostrarse), se usa el del archivo. */
+static const char *viewer_text(LogViewer *viewer)
+{
+    if (!viewer->screen_text) {
+        GtkAdjustment *scroll = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(viewer->terminal));
+
+        if (scroll && gtk_adjustment_get_upper(scroll) > gtk_adjustment_get_lower(scroll)) {
+            char *text = vte_terminal_get_text_range_format(
+                viewer->terminal, VTE_FORMAT_TEXT,
+                (long)gtk_adjustment_get_lower(scroll), 0,
+                (long)gtk_adjustment_get_upper(scroll),
+                vte_terminal_get_column_count(viewer->terminal), NULL);
+
+            if (text && *text)
+                viewer->screen_text = text;
+            else
+                g_free(text);
+        }
+    }
+
+    return viewer->screen_text ? viewer->screen_text : viewer->plain;
+}
+
+/* «3/16 de coincidencias», «Sin coincidencias» o nada si no se busca */
+static void viewer_show_count(LogViewer *viewer, gboolean searching)
 {
     g_autofree char *text = NULL;
 
@@ -97,46 +129,57 @@ static void viewer_show_count(LogViewer *viewer, guint count, gboolean searching
 
     if (!searching) {
         text = g_strdup("");
-    } else if (count == 0) {
+    } else if (viewer->total == 0) {
         text = g_strdup(i18n_t("Sin coincidencias"));
         gtk_widget_add_css_class(viewer->count_label, "error");
-    } else if (count == 1) {
-        text = g_strdup(i18n_t("1 coincidencia"));
     } else {
-        text = g_strdup_printf(i18n_t("%u coincidencias"), count);
+        text = g_strdup_printf(i18n_t("%u/%u de coincidencias"), viewer->current, viewer->total);
     }
 
     gtk_label_set_text(GTK_LABEL(viewer->count_label), text);
-    gtk_widget_set_sensitive(viewer->previous_button, searching && count > 0);
-    gtk_widget_set_sensitive(viewer->next_button, searching && count > 0);
+    gtk_widget_set_sensitive(viewer->previous_button, searching && viewer->total > 0);
+    gtk_widget_set_sensitive(viewer->next_button, searching && viewer->total > 0);
 }
 
-/* Salta a la coincidencia anterior o siguiente. VTE selecciona lo encontrado y
- * para eso necesita que la terminal ya esté en pantalla. */
+/* Salta a la coincidencia anterior o siguiente y actualiza «3/16». VTE
+ * selecciona lo encontrado, y para eso la terminal ya tiene que estar en
+ * pantalla. Las coincidencias van en el orden del registro y, al llegar a un
+ * extremo, sigue por el otro. */
 static gboolean viewer_find(LogViewer *viewer, gboolean forward)
 {
-    if (!gtk_widget_get_realized(GTK_WIDGET(viewer->terminal)))
+    gboolean found;
+
+    if (viewer->total == 0 || !gtk_widget_get_realized(GTK_WIDGET(viewer->terminal)))
         return FALSE;
 
-    return forward ? vte_terminal_search_find_next(viewer->terminal)
-                   : vte_terminal_search_find_previous(viewer->terminal);
+    found = forward ? vte_terminal_search_find_next(viewer->terminal)
+                    : vte_terminal_search_find_previous(viewer->terminal);
+    if (found) {
+        if (forward)
+            viewer->current = viewer->current % viewer->total + 1;
+        else
+            viewer->current = (viewer->current + viewer->total - 2) % viewer->total + 1;
+        viewer_show_count(viewer, TRUE);
+    }
+    return found;
 }
 
-/* El texto del buscador cambió: prepara la búsqueda y salta a la coincidencia
- * más cercana al final, que en un registro es lo más reciente. */
+/* El texto del buscador cambió: prepara la búsqueda y salta a la PRIMERA
+ * coincidencia del registro, que queda como «1/N». */
 static void on_search_changed(GtkSearchEntry *entry, gpointer user_data)
 {
     LogViewer *viewer = user_data;
     const char *text = gtk_editable_get_text(GTK_EDITABLE(entry));
     g_autofree char *escaped = NULL;
     VteRegex *regex;
-    guint count;
 
     vte_terminal_unselect_all(viewer->terminal);
+    viewer->total = 0;
+    viewer->current = 0;
 
     if (!text || !*text) {
         vte_terminal_search_set_regex(viewer->terminal, NULL, 0);
-        viewer_show_count(viewer, 0, FALSE);
+        viewer_show_count(viewer, FALSE);
         return;
     }
 
@@ -149,20 +192,22 @@ static void on_search_changed(GtkSearchEntry *entry, gpointer user_data)
     if (regex)
         vte_regex_unref(regex);
 
-    count = count_matches(viewer->plain, text);
-    viewer_show_count(viewer, count, TRUE);
+    viewer->total = count_matches(viewer_text(viewer), text);
 
-    /* Una búsqueda nueva va siempre a la ÚLTIMA coincidencia del registro, que
-     * es lo más reciente. VTE busca hacia atrás desde lo que se está viendo:
-     * colocándose al principio no hay nada antes, da la vuelta y empieza por
-     * el final. Sin esto seguiría desde donde quedó la búsqueda anterior. */
-    if (count > 0) {
+    /* Sin nada seleccionado, VTE busca hacia delante desde lo que se está
+     * viendo. Colocándose al principio del registro, la primera que encuentra
+     * es la primera de todas: a partir de ahí «siguiente» y «anterior» van de
+     * una en una y el número se puede llevar la cuenta. */
+    if (viewer->total > 0) {
         GtkAdjustment *scroll = gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(viewer->terminal));
 
         if (scroll)
             gtk_adjustment_set_value(scroll, gtk_adjustment_get_lower(scroll));
-        viewer_find(viewer, FALSE);
+        viewer->current = 0;                     /* viewer_find lo deja en 1 */
+        if (!viewer_find(viewer, TRUE))
+            viewer->current = 1;
     }
+    viewer_show_count(viewer, TRUE);
 }
 
 static void on_previous_clicked(GtkButton *button, gpointer user_data)
@@ -177,11 +222,11 @@ static void on_next_clicked(GtkButton *button, gpointer user_data)
     viewer_find(user_data, TRUE);
 }
 
-/* Intro en el buscador: coincidencia anterior (hacia el principio del registro) */
+/* Intro en el buscador: coincidencia siguiente */
 static void on_search_activate(GtkSearchEntry *entry, gpointer user_data)
 {
     (void)entry;
-    viewer_find(user_data, FALSE);
+    viewer_find(user_data, TRUE);
 }
 
 /* GtkSearchEntry emite estas señales con Ctrl+G / Ctrl+Mayús+G */
@@ -268,7 +313,7 @@ void log_viewer_present(GtkWidget *parent)
     viewer->count_label = gtk_label_new("");
     gtk_widget_add_css_class(viewer->count_label, "dim-label");
     gtk_widget_add_css_class(viewer->count_label, "numeric");
-    gtk_widget_set_size_request(viewer->count_label, 130, -1);
+    gtk_widget_set_size_request(viewer->count_label, 190, -1);
     gtk_label_set_xalign(GTK_LABEL(viewer->count_label), 1.0f);
 
     search_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);

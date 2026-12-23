@@ -65,6 +65,7 @@ data/bash/
 │   └── wm/                    comun.sh + un archivo por gestor de ventanas (12)
 ├── config/                    Lo que se copia al sistema instalado:
 │                              btrfs/ i3/ mango/ rofi/ xmonad/ kitty/ clear-arch
+│                              grub/ (tema del menú de arranque) plymouth/ (animaciones)
 └── obsoleto/                  Instalador anterior completo y la simulación
 ```
 
@@ -270,11 +271,14 @@ aparece un paso más en la lista, «Instalando la animación de arranque», just
 del último (`preparar_pasos` en `lib/progreso.sh`).
 
 - `classic`: Plymouth con el tema que trae de serie.
-- `arch`: tema `arch-boot-orbital-dot` de <https://github.com/mrtxee/arch-plymouth-themes>.
-- `darwin`: tema `arch-darwin` de <https://github.com/armoredvortex/plymouth-theme-arch-darwin>.
+- `arch`: tema `arcris-puntos` (logo de Arch con su nombre y tres puntos que laten por turnos).
+- `darwin`: tema `arcris-circulo` (logo de Arch en blanco y un círculo de carga).
 
-El paso instala `plymouth`, descarga el tema con `git` dentro del sistema instalado
-(3 intentos), lo deja en `/usr/share/plymouth/themes/` y lo activa con
+Los dos temas de Arcris vienen con el instalador en `config/plymouth/` (se generan con
+`tools/plymouth-temas/generar.py`): no se descarga nada. Se dibujan en proporción a la
+pantalla y piden la clave de cifrado dentro de la animación.
+
+El paso instala `plymouth`, copia el tema a `/usr/share/plymouth/themes/` y lo activa con
 `plymouth-set-default-theme`. Después añade el hook `plymouth` detrás de `udev` (antes
 de `encrypt`, para que la clave se pida dentro de la animación) y `kms` detrás de
 `modconf`, y regenera el initramfs. Con el driver propietario de NVIDIA no se añade

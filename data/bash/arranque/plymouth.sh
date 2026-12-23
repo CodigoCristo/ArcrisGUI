@@ -7,12 +7,15 @@
 # PLYMOUTH (elegido en Extras):
 #   none      sin animación (este archivo no se ejecuta)
 #   classic   Plymouth con el tema que trae de serie
-#   arch      tema arch-boot-orbital-dot   https://github.com/mrtxee/arch-plymouth-themes
-#   darwin    tema arch-darwin             https://github.com/armoredvortex/plymouth-theme-arch-darwin
+#   arch      tema arcris-puntos:  logo de Arch con su nombre y tres puntos que laten
+#   darwin    tema arcris-circulo: logo de Arch en blanco y un círculo de carga
+#
+# Los dos temas de Arcris vienen con el instalador, en config/plymouth/ (se
+# generan con tools/plymouth-temas/generar.py): no se descarga nada.
 #
 # Qué hace:
 #   1. Instala el paquete plymouth.
-#   2. Descarga el tema elegido (si no es el de serie) y lo deja como tema por defecto.
+#   2. Copia el tema elegido (si no es el de serie) y lo deja como tema por defecto.
 #   3. Añade el hook «plymouth» a mkinitcpio y regenera el initramfs.
 #
 # Los parámetros del kernel (quiet splash) no se ponen aquí: los añade el gestor
@@ -21,14 +24,16 @@
 # Plymouth es un adorno: si algo falla aquí se avisa y la instalación sigue.
 # El sistema arranca igual, con los mensajes de siempre.
 
+PLYMOUTH_ORIGEN="$ARCRIS_CONFIG/plymouth"          # los temas que trae el instalador
 PLYMOUTH_TEMAS="/mnt/usr/share/plymouth/themes"
-PLYMOUTH_DESCARGA="/tmp/arcris-plymouth"          # dentro del sistema instalado
 PLYMOUTH_TEMA=""                                  # vacío = el que trae Plymouth
 
 titulo "Instalando Plymouth ($PLYMOUTH)"
 
 case "$PLYMOUTH" in
-    classic|arch|darwin) ;;
+    classic) ;;
+    arch)    PLYMOUTH_TEMA="arcris-puntos" ;;
+    darwin)  PLYMOUTH_TEMA="arcris-circulo" ;;
     *)
         aviso "Opción de Plymouth no reconocida '$PLYMOUTH': no se instala la animación"
         return 0
@@ -42,65 +47,23 @@ if ! install_pacman_chroot_with_retry "plymouth"; then
 fi
 
 # ── 2. Tema ────────────────────────────────────────────────────────────────────
-
-# Descarga un repositorio de temas dentro del sistema instalado (allí está git,
-# que se instaló en el paso 4). Pocos intentos: un tema no merece media hora.
-_plymouth_descargar() {
-    local url="$1"
-
-    rm -rf "/mnt$PLYMOUTH_DESCARGA"
-    ARCRIS_MAX_INTENTOS=3 run_command_with_retry \
-        "chroot /mnt git clone --depth 1 '$url' '$PLYMOUTH_DESCARGA'"
-}
-
-# Deja los permisos normales de un tema del sistema
-_plymouth_permisos() {
-    chown -R root:root "$1"
-    chmod -R u=rwX,go=rX "$1"
-}
-
-case "$PLYMOUTH" in
-    arch)
-        info "Descargando el tema arch-boot-orbital-dot..."
-        if _plymouth_descargar "https://github.com/mrtxee/arch-plymouth-themes.git" \
-           && [ -f "/mnt$PLYMOUTH_DESCARGA/arch-boot-orbital-dot/arch-boot-orbital-dot.plymouth" ]; then
-            rm -rf "$PLYMOUTH_TEMAS/arch-boot-orbital-dot"
-            # El tema busca sus archivos en /usr/share/plymouth/themes/arch-boot-orbital-dot:
-            # la carpeta tiene que llamarse exactamente así.
-            if cp -r "/mnt$PLYMOUTH_DESCARGA/arch-boot-orbital-dot" "$PLYMOUTH_TEMAS/"; then
-                _plymouth_permisos "$PLYMOUTH_TEMAS/arch-boot-orbital-dot"
-                PLYMOUTH_TEMA="arch-boot-orbital-dot"
-            fi
-        fi
-        ;;
-    darwin)
-        info "Descargando el tema arch-darwin..."
-        if _plymouth_descargar "https://github.com/armoredvortex/plymouth-theme-arch-darwin.git" \
-           && [ -f "/mnt$PLYMOUTH_DESCARGA/arch-darwin.plymouth" ] \
-           && [ -f "/mnt$PLYMOUTH_DESCARGA/assets/arch-darwin.script" ]; then
-            rm -rf "$PLYMOUTH_TEMAS/arch-darwin"
-            # Misma disposición que su PKGBUILD: el descriptor arriba y lo demás en assets/
-            if mkdir -p "$PLYMOUTH_TEMAS/arch-darwin/assets" \
-               && cp "/mnt$PLYMOUTH_DESCARGA/arch-darwin.plymouth" "$PLYMOUTH_TEMAS/arch-darwin/" \
-               && cp "/mnt$PLYMOUTH_DESCARGA/assets/"*.png "/mnt$PLYMOUTH_DESCARGA/assets/arch-darwin.script" \
-                     "$PLYMOUTH_TEMAS/arch-darwin/assets/"; then
-                _plymouth_permisos "$PLYMOUTH_TEMAS/arch-darwin"
-                PLYMOUTH_TEMA="arch-darwin"
-            fi
-        fi
-        ;;
-esac
-rm -rf "/mnt$PLYMOUTH_DESCARGA"
-
-if [ "$PLYMOUTH" != "classic" ] && [ -z "$PLYMOUTH_TEMA" ]; then
-    aviso "No se pudo descargar el tema elegido: se usará el que trae Plymouth"
-fi
-
+# El tema busca sus imágenes en /usr/share/plymouth/themes/<nombre>: la carpeta
+# tiene que llamarse exactamente como él.
 if [ -n "$PLYMOUTH_TEMA" ]; then
-    if en_chroot "plymouth-set-default-theme $PLYMOUTH_TEMA"; then
-        ok "Tema de Plymouth: $PLYMOUTH_TEMA"
+    if [ -f "$PLYMOUTH_ORIGEN/$PLYMOUTH_TEMA/$PLYMOUTH_TEMA.plymouth" ] \
+       && rm -rf "${PLYMOUTH_TEMAS:?}/$PLYMOUTH_TEMA" \
+       && mkdir -p "$PLYMOUTH_TEMAS" \
+       && cp -r "$PLYMOUTH_ORIGEN/$PLYMOUTH_TEMA" "$PLYMOUTH_TEMAS/"; then
+        chown -R root:root "$PLYMOUTH_TEMAS/$PLYMOUTH_TEMA"
+        chmod -R u=rwX,go=rX "$PLYMOUTH_TEMAS/$PLYMOUTH_TEMA"
+
+        if en_chroot "plymouth-set-default-theme $PLYMOUTH_TEMA"; then
+            ok "Tema de Plymouth: $PLYMOUTH_TEMA"
+        else
+            aviso "No se pudo activar el tema $PLYMOUTH_TEMA: se usará el que trae Plymouth"
+        fi
     else
-        aviso "No se pudo activar el tema $PLYMOUTH_TEMA: se usará el que trae Plymouth"
+        aviso "No se pudo copiar el tema $PLYMOUTH_TEMA desde $PLYMOUTH_ORIGEN: se usará el que trae Plymouth"
     fi
 else
     ok "Tema de Plymouth: el de serie"

@@ -37,13 +37,13 @@ static const ExtrasOption DISPLAY_MANAGERS[] = {
     { "lemurs",  "lemurs",     "Gestor de inicio en consola escrito en Rust",        FALSE, FALSE },
 };
 
-/* Animación de arranque. Los dos temas de Arch se descargan de sus
- * repositorios al instalar (ver data/bash/arranque/plymouth.sh). */
+/* Animación de arranque. Los dos temas de Arch vienen con el instalador
+ * (data/bash/config/plymouth; ver data/bash/arranque/plymouth.sh). */
 static const ExtrasOption PLYMOUTH_THEMES[] = {
     { "none",    "Ninguno",          "Arranque normal, con los mensajes del sistema",           FALSE, TRUE  },
     { "classic", "Plymouth clásico", "La animación que trae Plymouth por defecto",              FALSE, TRUE  },
-    { "arch",    "Plymouth Arch",    "Logo de Arch con un punto en órbita (arch-boot-orbital-dot)", FALSE, FALSE },
-    { "darwin",  "Plymouth Darwin",  "Logo de Arch con barra de progreso (arch-darwin)",        FALSE, FALSE },
+    { "arch",    "Plymouth Arch",    "Logo de Arch con su nombre y tres puntos de carga",       FALSE, FALSE },
+    { "darwin",  "Plymouth Darwin",  "Logo de Arch en blanco con un círculo de carga",          FALSE, FALSE },
 };
 
 #define EXTRAS_MAX_OPTIONS 8
