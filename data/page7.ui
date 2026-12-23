@@ -342,6 +342,14 @@
                         </child>
 
                         <child>
+                          <object class="AdwActionRow" id="extras_plymouth_row">
+                            <property name="title">Plymouth</property>
+                            <property name="subtitle" translatable="yes">No configurado</property>
+                            <property name="activatable">false</property>
+                          </object>
+                        </child>
+
+                        <child>
                           <object class="AdwActionRow" id="extras_tools_row">
                             <property name="title" translatable="yes">Herramientas</property>
                             <property name="subtitle" translatable="yes">No configurado</property>

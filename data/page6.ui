@@ -60,7 +60,7 @@
             <child>
               <object class="AdwActionRow" id="extras_row">
                 <property name="title">Extras</property>
-                <property name="subtitle">Bootloader, Shell, Gestor de inicio y Herramientas</property>
+                <property name="subtitle">Bootloader, Shell, Gestor de inicio, Plymouth y Herramientas</property>
                 <property name="activatable">false</property>
                 <child type="suffix">
                   <object class="GtkButton" id="extras_button">

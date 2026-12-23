@@ -937,7 +937,7 @@ void page6_update_language(void)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->extras_row),
             i18n_t("Extras"));
         adw_action_row_set_subtitle(g_page6_data->extras_row,
-            i18n_t("Bootloader, Shell, Gestor de inicio y Herramientas"));
+            i18n_t("Bootloader, Shell, Gestor de inicio, Plymouth y Herramientas"));
     }
     if (g_page6_data->repos_row) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page6_data->repos_row),

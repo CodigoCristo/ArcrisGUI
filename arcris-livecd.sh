@@ -14,7 +14,7 @@
 # Variables opcionales:
 #   ARCRIS_RAMA      rama a descargar (test)
 #   ARCRIS_CARPETA   dónde descargarla (/root/ArcrisGUI)
-#   ARCRIS_CURSOR    tamaño del puntero del ratón, en píxeles (42)
+#   ARCRIS_CURSOR    tamaño del puntero del ratón: 24, 30, 36, 48, 72 o 96 (36)
 #
 # La máquina virtual necesita unos 4GB de RAM: en un LiveCD todo lo que se
 # instala vive en la memoria.
@@ -24,7 +24,7 @@ set -u
 ARCRIS_REPO="${ARCRIS_REPO:-https://github.com/CodigoCristo/ArcrisGUI.git}"
 ARCRIS_RAMA="${ARCRIS_RAMA:-test}"
 ARCRIS_CARPETA="${ARCRIS_CARPETA:-/root/ArcrisGUI}"
-ARCRIS_CURSOR="${ARCRIS_CURSOR:-42}"
+ARCRIS_CURSOR="${ARCRIS_CURSOR:-36}"
 
 # ── Paquetes ───────────────────────────────────────────────────────────────────
 # El programa es GTK4 + libadwaita puro: no usa Qt, GTK3 ni ningún visor externo

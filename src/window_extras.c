@@ -37,6 +37,15 @@ static const ExtrasOption DISPLAY_MANAGERS[] = {
     { "lemurs",  "lemurs",     "Gestor de inicio en consola escrito en Rust",        FALSE, FALSE },
 };
 
+/* Animación de arranque. Los dos temas de Arch se descargan de sus
+ * repositorios al instalar (ver data/bash/arranque/plymouth.sh). */
+static const ExtrasOption PLYMOUTH_THEMES[] = {
+    { "none",    "Ninguno",          "Arranque normal, con los mensajes del sistema",           FALSE, TRUE  },
+    { "classic", "Plymouth clásico", "La animación que trae Plymouth por defecto",              FALSE, TRUE  },
+    { "arch",    "Plymouth Arch",    "Logo de Arch con un punto en órbita (arch-boot-orbital-dot)", FALSE, FALSE },
+    { "darwin",  "Plymouth Darwin",  "Logo de Arch con barra de progreso (arch-darwin)",        FALSE, FALSE },
+};
+
 #define EXTRAS_MAX_OPTIONS 8
 
 /* Lista de botones de opción construida a partir de una tabla */
@@ -57,11 +66,13 @@ struct _WindowExtrasData {
     AdwWindowTitle *window_title;
 
     AdwPreferencesGroup *boot_group;
+    AdwPreferencesGroup *plymouth_group;
     AdwPreferencesGroup *tools_group;
 
     ExtrasRadioList bootloaders;
     ExtrasRadioList shells;
     ExtrasRadioList display_managers;
+    ExtrasRadioList plymouth_themes;
     AdwSwitchRow *yay_switch;
     AdwSwitchRow *paru_switch;
     AdwSwitchRow *flatpak_switch;
@@ -82,6 +93,8 @@ const char *window_extras_option_title(const char *variable, const char *id)
         options = SHELLS; n = G_N_ELEMENTS(SHELLS);
     } else if (g_strcmp0(variable, "DISPLAY_MANAGER") == 0) {
         options = DISPLAY_MANAGERS; n = G_N_ELEMENTS(DISPLAY_MANAGERS);
+    } else if (g_strcmp0(variable, "PLYMOUTH") == 0) {
+        options = PLYMOUTH_THEMES; n = G_N_ELEMENTS(PLYMOUTH_THEMES);
     }
 
     for (guint i = 0; i < n; i++)
@@ -196,6 +209,8 @@ static void extras_load_from_variables(WindowExtrasData *data)
     extras_radio_select(&data->bootloaders, bootloader);
     extras_radio_select(&data->shells, shell);
     extras_radio_select(&data->display_managers, dm);
+    g_autofree gchar *plymouth = vars_get("PLYMOUTH");
+    extras_radio_select(&data->plymouth_themes, plymouth);
 
     adw_switch_row_set_active(data->yay_switch,     extras_get_bool("INSTALL_YAY"));
     adw_switch_row_set_active(data->paru_switch,    extras_get_bool("INSTALL_PARU"));
@@ -205,6 +220,7 @@ static void extras_load_from_variables(WindowExtrasData *data)
 #define BOOTLOADER_COMMENT "Gestor de arranque (grub, refind, systemd-boot, limine)"
 #define SHELL_COMMENT "Shell del sistema (bash, dash, ksh, fish, zsh)"
 #define DM_COMMENT "Gestor de inicio (auto = el propio de cada escritorio, sddm, lightdm, atrium, ly, lemurs)"
+#define PLYMOUTH_COMMENT "Animación de arranque Plymouth (none, classic, arch, darwin)"
 
 static void extras_apply_save(GString *content, gpointer user_data)
 {
@@ -216,9 +232,11 @@ static void extras_apply_save(GString *content, gpointer user_data)
         extras_radio_selected(&data->shells), "BOOTLOADER", SHELL_COMMENT);
     vars_upsert_after_with_comment(content, "DISPLAY_MANAGER",
         extras_radio_selected(&data->display_managers), "SYSTEM_SHELL", DM_COMMENT);
+    vars_upsert_after_with_comment(content, "PLYMOUTH",
+        extras_radio_selected(&data->plymouth_themes), "DISPLAY_MANAGER", PLYMOUTH_COMMENT);
     vars_upsert_after_with_comment(content, "INSTALL_YAY",
         adw_switch_row_get_active(data->yay_switch) ? "true" : "false",
-        "DISPLAY_MANAGER", "Herramientas extras");
+        "PLYMOUTH", "Herramientas extras");
     vars_upsert_after(content, "INSTALL_PARU",
         adw_switch_row_get_active(data->paru_switch) ? "true" : "false", "INSTALL_YAY");
     vars_upsert_after(content, "INSTALL_FLATPAK",
@@ -254,6 +272,8 @@ static WindowExtrasData *window_extras_new(void)
     AdwExpanderRow *bootloader_expander = ADW_EXPANDER_ROW(OBJ("bootloader_expander"));
     AdwExpanderRow *dm_expander         = ADW_EXPANDER_ROW(OBJ("dm_expander"));
     AdwExpanderRow *shell_expander      = ADW_EXPANDER_ROW(OBJ("shell_expander"));
+    AdwExpanderRow *plymouth_expander   = ADW_EXPANDER_ROW(OBJ("plymouth_expander"));
+    data->plymouth_group   = ADW_PREFERENCES_GROUP(OBJ("plymouth_group"));
     data->tools_group      = ADW_PREFERENCES_GROUP(OBJ("tools_group"));
     data->yay_switch       = ADW_SWITCH_ROW(OBJ("yay_switch"));
     data->paru_switch      = ADW_SWITCH_ROW(OBJ("paru_switch"));
@@ -267,6 +287,8 @@ static WindowExtrasData *window_extras_new(void)
                        SHELLS, G_N_ELEMENTS(SHELLS), data->is_uefi);
     extras_radio_build(&data->display_managers, dm_expander,
                        DISPLAY_MANAGERS, G_N_ELEMENTS(DISPLAY_MANAGERS), data->is_uefi);
+    extras_radio_build(&data->plymouth_themes, plymouth_expander,
+                       PLYMOUTH_THEMES, G_N_ELEMENTS(PLYMOUTH_THEMES), data->is_uefi);
 
     g_signal_connect(data->close_button, "clicked", G_CALLBACK(on_extras_close_clicked), data);
     g_signal_connect(data->save_button,  "clicked", G_CALLBACK(on_extras_save_clicked),  data);
@@ -318,9 +340,13 @@ static void extras_apply_defaults(GString *content, gpointer user_data)
     if (!dm)
         vars_upsert_after_with_comment(content, "DISPLAY_MANAGER", "auto",
             "SYSTEM_SHELL", DM_COMMENT);
+    g_autofree gchar *plymouth = vars_get("PLYMOUTH");
+    if (!plymouth)
+        vars_upsert_after_with_comment(content, "PLYMOUTH", "none",
+            "DISPLAY_MANAGER", PLYMOUTH_COMMENT);
     if (!yay)
         vars_upsert_after_with_comment(content, "INSTALL_YAY", "false",
-            "DISPLAY_MANAGER", "Herramientas extras");
+            "PLYMOUTH", "Herramientas extras");
     if (!paru)
         vars_upsert_after(content, "INSTALL_PARU", "false", "INSTALL_YAY");
     if (!flatpak)
@@ -354,6 +380,12 @@ void window_extras_update_language(WindowExtrasData *data)
     adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->display_managers.expander),
         i18n_t("Gestor de inicio"));
     extras_radio_update_language(&data->display_managers);
+
+    adw_preferences_group_set_title(data->plymouth_group, i18n_t("Animación de arranque"));
+    adw_preferences_group_set_description(data->plymouth_group,
+        i18n_t("Lo que se ve en pantalla mientras el sistema arranca"));
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->plymouth_themes.expander), "Plymouth");
+    extras_radio_update_language(&data->plymouth_themes);
 
     adw_preferences_group_set_title(data->tools_group, i18n_t("Herramientas"));
     adw_action_row_set_subtitle(ADW_ACTION_ROW(data->yay_switch),

@@ -101,6 +101,7 @@ void page7_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     g_page7_data->extras_bootloader_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_bootloader_row"));
     g_page7_data->extras_shell_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_shell_row"));
     g_page7_data->extras_dm_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_dm_row"));
+    g_page7_data->extras_plymouth_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_plymouth_row"));
     g_page7_data->extras_tools_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_tools_row"));
     g_page7_data->repositorios_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "repositorios_row"));
     g_page7_data->edit_extras_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_extras_button"));
@@ -496,6 +497,8 @@ static void page7_load_extras_data(Page7Data *data)
     const gchar *bootloader_name = window_extras_option_title("BOOTLOADER", bootloader ? bootloader : "grub");
     const gchar *shell_name = window_extras_option_title("SYSTEM_SHELL", shell ? shell : "bash");
     const gchar *dm_name = window_extras_option_title("DISPLAY_MANAGER", dm ? dm : "auto");
+    g_autofree gchar *plymouth = page7_read_variable_from_file("PLYMOUTH");
+    const gchar *plymouth_name = window_extras_option_title("PLYMOUTH", plymouth ? plymouth : "none");
 
     g_autofree gchar *tools = page7_join_list(i18n_t("Ninguna"),
         page7_var_is_true("INSTALL_YAY") ? "yay" : "",
@@ -505,6 +508,7 @@ static void page7_load_extras_data(Page7Data *data)
     if (data->extras_bootloader_row) adw_action_row_set_subtitle(data->extras_bootloader_row, bootloader_name);
     if (data->extras_shell_row)      adw_action_row_set_subtitle(data->extras_shell_row, shell_name);
     if (data->extras_dm_row)         adw_action_row_set_subtitle(data->extras_dm_row, dm_name);
+    if (data->extras_plymouth_row)   adw_action_row_set_subtitle(data->extras_plymouth_row, plymouth_name);
     if (data->extras_tools_row)      adw_action_row_set_subtitle(data->extras_tools_row, tools);
 
     if (data->extras_expander) {

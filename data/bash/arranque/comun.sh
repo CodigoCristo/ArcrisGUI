@@ -21,6 +21,22 @@ kernel_parametros_extra() {
     echo "$p"
 }
 
+# Parámetros para la animación de arranque; vacío si no se eligió Plymouth.
+# Solo dependen de lo elegido en el programa, así que el gestor de arranque
+# puede pedirlos aunque Plymouth se instale en un paso posterior.
+#   quiet splash             sin ellos Plymouth no se muestra
+#   plymouth.use-simpledrm   con el driver propietario de NVIDIA, que no entra en
+#                            el initramfs: usar la pantalla básica del firmware
+kernel_parametros_plymouth() {
+    [ "${PLYMOUTH:-none}" != "none" ] || return 0
+
+    local p="quiet splash"
+    case "${DRIVER_VIDEO:-}" in
+        nvidia*) p="$p plymouth.use-simpledrm" ;;
+    esac
+    echo "$p"
+}
+
 # Línea de parámetros COMPLETA, para los gestores que no calculan nada
 # (systemd-boot, rEFInd, Limine).
 kernel_parametros_completos() {
@@ -34,7 +50,11 @@ kernel_parametros_completos() {
     [ -n "$ROOT_SUBVOLUMEN" ] && p="$p rootflags=subvol=$ROOT_SUBVOLUMEN"
     [ -n "$SWAP_RESUME" ] && p="$p resume=$SWAP_RESUME"
     [ "${USA_ZRAM:-false}" = true ] && p="$p zswap.enabled=0"
-    echo "$p loglevel=3"
+    p="$p loglevel=3"
+
+    local plymouth
+    plymouth=$(kernel_parametros_plymouth)
+    echo "$p${plymouth:+ $plymouth}"
 }
 
 # ¿La instalación usa el disco entero? Entonces se puede escribir el cargador

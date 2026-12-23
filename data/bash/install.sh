@@ -89,6 +89,7 @@ trap al_salir EXIT
 : "${BOOTLOADER:=grub}"
 : "${SYSTEM_SHELL:=bash}"
 : "${DISPLAY_MANAGER:=auto}"
+: "${PLYMOUTH:=none}"
 : "${INSTALL_YAY:=false}"
 : "${INSTALL_PARU:=false}"
 : "${INSTALL_FLATPAK:=false}"
@@ -153,18 +154,30 @@ echo "╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝╚═╝  �
 echo -e "${NC}"
 info "Disco: $SELECTED_DISK | Firmware: $FIRMWARE_TYPE | Particionado: $PARTITION_MODE"
 
+preparar_pasos
 anunciar_pasos
 
-ejecutar_paso 1  "$ARCRIS_DIR/pasos/01-livecd.sh"
-ejecutar_paso 2  "$ARCRIS_DIR/pasos/02-disco.sh"
-ejecutar_paso 3  "$ARCRIS_DIR/pasos/03-base.sh"
-ejecutar_paso 4  "$ARCRIS_DIR/pasos/04-sistema.sh"
-ejecutar_paso 5  "$ARCRIS_DIR/pasos/05-arranque.sh"
-ejecutar_paso 6  "$ARCRIS_DIR/pasos/06-drivers.sh"
-ejecutar_paso 7  "$ARCRIS_DIR/pasos/07-escritorio.sh"
-ejecutar_paso 8  "$ARCRIS_DIR/pasos/08-apps.sh"
-ejecutar_paso 9  "$ARCRIS_DIR/pasos/09-repos.sh"
-ejecutar_paso 10 "$ARCRIS_DIR/pasos/10-final.sh"
+# El número de cada paso sale de su orden en la lista: así un paso opcional
+# (Plymouth) no descuadra los demás.
+ARCRIS_NUMERO=0
+paso() {
+    ARCRIS_NUMERO=$(( ARCRIS_NUMERO + 1 ))
+    ejecutar_paso "$ARCRIS_NUMERO" "$ARCRIS_DIR/$1"
+}
+
+paso pasos/01-livecd.sh
+paso pasos/02-disco.sh
+paso pasos/03-base.sh
+paso pasos/04-sistema.sh
+paso pasos/05-arranque.sh
+paso pasos/06-drivers.sh
+paso pasos/07-escritorio.sh
+paso pasos/08-apps.sh
+paso pasos/09-repos.sh
+if [ "$PLYMOUTH" != "none" ]; then
+    paso arranque/plymouth.sh
+fi
+paso pasos/10-final.sh
 
 progreso_terminado
 

@@ -25,6 +25,7 @@ typedef struct _Page7Data {
     AdwActionRow *extras_bootloader_row;
     AdwActionRow *extras_shell_row;
     AdwActionRow *extras_dm_row;
+    AdwActionRow *extras_plymouth_row;
     AdwActionRow *extras_tools_row;
     AdwActionRow *repositorios_row;
     GtkButton *edit_extras_button;

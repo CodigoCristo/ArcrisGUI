@@ -58,7 +58,7 @@ data/bash/
 │   └── 10-final.sh            Teclado, ayudantes, quitar yay, sudo definitivo, desmontar
 │
 ├── arranque/                  comun.sh, grub.sh, systemd-boot.sh, refind.sh, limine.sh,
-│                              otros-sistemas.sh (os-prober)
+│                              otros-sistemas.sh (os-prober), plymouth.sh (animación de arranque)
 ├── drivers/                   video.sh, audio.sh, wifi.sh, bluetooth.sh
 ├── escritorios/               comun.sh + un archivo por escritorio (13)
 │   └── wm/                    comun.sh + un archivo por gestor de ventanas (12)
@@ -120,6 +120,7 @@ Recogido del código C (todas las llamadas que escriben variables) y de dos
 | `BOOTLOADER` | `grub` `refind` `systemd-boot` `limine` | siempre |
 | `SYSTEM_SHELL` | `bash` `dash` `ksh` `fish` `zsh` | siempre |
 | `DISPLAY_MANAGER` | `auto` `sddm` `lightdm` `atrium` `ly` `lemurs` | siempre |
+| `PLYMOUTH` | `none` `classic` `arch` `darwin` | siempre |
 | `INSTALL_YAY`, `INSTALL_PARU`, `INSTALL_FLATPAK` | `true`/`false` | siempre |
 | `REPOS_CHAOTIC_AUR`, `REPOS_ARCHLINUXCN`, `REPOS_CACHYOS` | `true`/`false` | siempre |
 | `REPOS_MIRROR_MODE`, `REPOS_MIRROR_CUSTOM` | `auto` \| `manual`, texto | siempre |
@@ -238,6 +239,29 @@ Mismas órdenes que antes, más un caso nuevo: **BIOS + Limine** crea una partic
 - Si el gestor elegido no puede funcionar (rEFInd o systemd-boot en BIOS;
   systemd-boot o Limine sin `/boot` en FAT32) **se instala GRUB y se avisa**.
 - os-prober solo se usa con GRUB.
+
+### Plymouth (`arranque/plymouth.sh`)
+
+Se elige en Extras (`PLYMOUTH`). Con `none` no pasa nada; con cualquier otro valor
+aparece un paso más en la lista, «Instalando la animación de arranque», justo antes
+del último (`preparar_pasos` en `lib/progreso.sh`).
+
+- `classic`: Plymouth con el tema que trae de serie.
+- `arch`: tema `arch-boot-orbital-dot` de <https://github.com/mrtxee/arch-plymouth-themes>.
+- `darwin`: tema `arch-darwin` de <https://github.com/armoredvortex/plymouth-theme-arch-darwin>.
+
+El paso instala `plymouth`, descarga el tema con `git` dentro del sistema instalado
+(3 intentos), lo deja en `/usr/share/plymouth/themes/` y lo activa con
+`plymouth-set-default-theme`. Después añade el hook `plymouth` detrás de `udev` (antes
+de `encrypt`, para que la clave se pida dentro de la animación) y `kms` detrás de
+`modconf`, y regenera el initramfs. Con el driver propietario de NVIDIA no se añade
+`kms`; en su lugar el arranque lleva `plymouth.use-simpledrm`.
+
+Los parámetros `quiet splash` los pone el gestor de arranque en el paso 5, pidiéndolos
+a `kernel_parametros_plymouth` (`arranque/comun.sh`): solo dependen de lo elegido.
+
+Plymouth es opcional: si falla el paquete, el tema o `mkinitcpio`, se avisa, se vuelve
+a los hooks de antes si hace falta y la instalación continúa.
 
 ### Gestor de inicio (`escritorios/comun.sh`)
 

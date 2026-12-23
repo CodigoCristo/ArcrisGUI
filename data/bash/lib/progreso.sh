@@ -26,6 +26,19 @@ ARCRIS_PASOS=(
     "Finalizando la instalación"
 )
 
+# Paso opcional: solo aparece si se eligió Plymouth en Extras. Va justo antes
+# del último, cuando ya están instalados el kernel, los drivers y el escritorio.
+ARCRIS_PASO_PLYMOUTH="Instalando la animación de arranque"
+
+# Ajusta la lista de pasos a lo que se va a instalar. Hay que llamarla antes de
+# anunciar_pasos, con las variables del programa ya cargadas.
+preparar_pasos() {
+    if [ "${PLYMOUTH:-none}" != "none" ]; then
+        local ultimo=$(( ${#ARCRIS_PASOS[@]} - 1 ))
+        ARCRIS_PASOS=("${ARCRIS_PASOS[@]:0:ultimo}" "$ARCRIS_PASO_PLYMOUTH" "${ARCRIS_PASOS[ultimo]}")
+    fi
+}
+
 # Número del paso en curso (para los mensajes de error)
 ARCRIS_PASO_ACTUAL=0
 

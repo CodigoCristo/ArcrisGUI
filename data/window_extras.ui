@@ -3,7 +3,7 @@
   <object class="AdwApplicationWindow" id="ExtrasWindow">
     <property name="title">Extras</property>
     <property name="default-width">650</property>
-    <property name="default-height">540</property>
+    <property name="default-height">700</property>
     <property name="modal">true</property>
     <property name="resizable">false</property>
     <property name="deletable">false</property>
@@ -69,6 +69,18 @@
                         <child>
                           <object class="AdwExpanderRow" id="dm_expander">
                             <property name="title">Gestor de inicio</property>
+                          </object>
+                        </child>
+                      </object>
+                    </child>
+
+                    <!-- Plymouth: animación de arranque (opciones en window_extras.c) -->
+                    <child>
+                      <object class="AdwPreferencesGroup" id="plymouth_group">
+                        <property name="title">Animación de arranque</property>
+                        <child>
+                          <object class="AdwExpanderRow" id="plymouth_expander">
+                            <property name="title">Plymouth</property>
                           </object>
                         </child>
                       </object>

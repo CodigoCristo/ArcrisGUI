@@ -30,6 +30,11 @@ if [ -n "$ROOT_SUBVOLUMEN" ]; then
 else
     GRUB_NORMALES="loglevel=5"
 fi
+# Con Plymouth: «quiet splash» y menos mensajes, para que no tapen la animación
+GRUB_PLYMOUTH=$(kernel_parametros_plymouth)
+if [ -n "$GRUB_PLYMOUTH" ]; then
+    GRUB_NORMALES="${GRUB_NORMALES/loglevel=5/loglevel=3} $GRUB_PLYMOUTH"
+fi
 sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"${GRUB_NORMALES}\"|" "$GRUB_DEFAULT_FILE"
 
 # Módulos que GRUB carga antes de leer su configuración

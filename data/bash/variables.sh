@@ -1,4 +1,4 @@
-KEYBOARD_LAYOUT="es"
+KEYBOARD_LAYOUT="latam"
 KEYMAP_TTY="la-latin1"
 TIMEZONE="America/Lima"
 LOCALE="es_PE.UTF-8"
@@ -71,6 +71,9 @@ SYSTEM_SHELL="zsh"
 
 # Gestor de inicio (auto = el propio de cada escritorio, sddm, ly)
 DISPLAY_MANAGER="auto"
+
+# Animación de arranque Plymouth (none, classic, arch, darwin)
+PLYMOUTH="none"
 
 # Herramientas extras
 INSTALL_YAY="false"
