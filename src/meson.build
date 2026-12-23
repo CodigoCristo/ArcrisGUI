@@ -7,6 +7,9 @@ adwaita = dependency('libadwaita-1', version: '>= 1.5')
 libsoup = dependency('libsoup-3.0', required: true)
 udisks2 = dependency('udisks2', required: true)
 vte_dep = dependency('vte-2.91-gtk4', required: true)
+# Visor de teclado propio: símbolos de cada distribución (ya vienen con GTK4)
+xkbcommon = dependency('xkbcommon', required: true)
+xkbregistry = dependency('xkbregistry', required: true)
 
 
 # Incluir `arcris_resources_dep` directamente desde el ámbito global
@@ -19,6 +22,7 @@ executable('arcris',
     'about.c',
     'page1.c',
     'page2.c',
+    'keyboard_view.c',
     'page3.c',
     'page4.c',
     'page5.c',
@@ -47,7 +51,7 @@ executable('arcris',
     'i18n.c'
   ],
   include_directories : include_directories('.', 'partition_manual'),
-  dependencies : [gtkdep, glib_dep, gio_dep, adwaita, libsoup, udisks2, vte_dep, arcris_resources_dep],
+  dependencies : [gtkdep, glib_dep, gio_dep, adwaita, libsoup, udisks2, vte_dep, xkbcommon, xkbregistry, arcris_resources_dep],
   install : true,
   install_dir : get_option('bindir')
 )

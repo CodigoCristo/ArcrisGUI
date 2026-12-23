@@ -27,29 +27,36 @@ ARCRIS_CARPETA="${ARCRIS_CARPETA:-/root/ArcrisGUI}"
 ARCRIS_CURSOR="${ARCRIS_CURSOR:-48}"
 
 # ── Paquetes ───────────────────────────────────────────────────────────────────
-# Lo demás que usa el instalador (pacstrap, parted, cryptsetup, lvm2…) ya viene
-# en el LiveCD de Arch.
+# El programa es GTK4 + libadwaita puro: no usa Qt, GTK3 ni ningún visor externo
+# (el visor de teclado va dentro del propio instalador).
+# Lo demás que usa el instalador (pacstrap, parted, cryptsetup, lvm2, sudo,
+# lspci, lsusb, curl…) ya viene en el LiveCD de Arch.
 PAQUETES=(
     # Para compilar
     gcc pkgconf meson ninja git
-    # El programa
+    # El programa: las bibliotecas que pide src/meson.build
     gtk4 libadwaita        # interfaz
-    vte4                   # terminal del registro detallado
+    vte4                   # terminal del registro de la instalación
     libsoup3               # zona horaria e idioma por internet
     udisks2                # lista de discos y particiones
-    libgnomekbd            # trae gkbd-keyboard-display: el botón que muestra el teclado
+    libxkbcommon           # visor de teclado (xkbcommon + xkbregistry); ya lo trae GTK4
+    # Lo que el programa necesita al ejecutarse
     xorg-setxkbmap         # aplica al momento el teclado elegido
     noto-fonts-emoji       # emojis del registro de la instalación (📦 🔄 ✅…)
-    # El instalador
+    ttf-dejavu             # letras de las distribuciones de teclado no latinas (árabe,
+                           # hebreo, griego…) en el visor de teclado
+    # El instalador (data/bash)
     reflector              # elige los mirrors más rápidos
     unzip                  # descomprime la configuración de i3 y Mango
+    ntfs-3g                # mkfs.ntfs: formatear una partición NTFS en el particionado manual
 )
 
 # Solo si el LiveCD no tiene entorno gráfico (el ISO oficial de Arch no lo trae):
 # sin él no hay dónde abrir la ventana.
 PAQUETES_GRAFICO=(
     xorg-server xorg-xinit xf86-input-libinput
-    openbox                # gestor de ventanas mínimo
+    picom                  # compositor: sin él no hay esquinas redondeadas, sombras
+                           # ni menús con su forma (se ven como rectángulos planos)
     xorg-xsetroot          # puntero normal también fuera de las ventanas
     mesa                   # OpenGL
 )
@@ -123,18 +130,6 @@ paso "Abriendo el instalador"
 if [ "$HAY_GRAFICO" = true ]; then
     ./build/src/arcris
 else
-    # Barras de título oscuras para las ventanas que no dibujan la suya (el
-    # visor de teclado): el tema por defecto de openbox es azul claro.
-    OPENBOX_RC="$(mktemp /tmp/arcris-openbox.XXXXXX)"
-    if [ -f /etc/xdg/openbox/rc.xml ] && [ -d /usr/share/themes/Onyx/openbox-3 ]; then
-        # Solo el primer <name> de la sección <theme>: los siguientes son fuentes
-        awk '/<theme>/ { en_tema = 1 }
-             en_tema && !hecho && /<name>/ { sub(/<name>[^<]*<\/name>/, "<name>Onyx</name>"); hecho = 1 }
-             { print }' /etc/xdg/openbox/rc.xml > "$OPENBOX_RC"
-    else
-        cp /etc/xdg/openbox/rc.xml "$OPENBOX_RC" 2>/dev/null || true
-    fi
-
     XINITRC="$(mktemp /tmp/arcris-xinitrc.XXXXXX)"
     cat > "$XINITRC" << EOF
 #!/bin/sh
@@ -143,18 +138,19 @@ export XCURSOR_THEME=Adwaita
 export XCURSOR_SIZE=$ARCRIS_CURSOR
 xsetroot -cursor_name left_ptr
 
-if [ -s "$OPENBOX_RC" ]; then
-    openbox --config-file "$OPENBOX_RC" &
-else
-    openbox &
-fi
-# Sin compositor a propósito (más ligero): las ventanas y los menús salen con
-# esquinas rectas en vez de redondeadas.
+# Sin gestor de ventanas, solo el compositor: las ventanas se abren en la
+# esquina superior izquierda, con su tamaño por defecto, y no se pueden mover
+# ni maximizar.
+# Compositor por software (xrender): funciona en cualquier máquina virtual.
+# Sin archivo de configuración: ni sombras ni animaciones propias, solo la
+# transparencia que GTK necesita para dibujar ventanas y menús redondeados.
+picom --config /dev/null --backend xrender >/dev/null 2>&1 &
+sleep 1
 cd "$ARCRIS_CARPETA" && ./build/src/arcris
 EOF
     chmod +x "$XINITRC"
     startx "$XINITRC" -- :0 "vt${XDG_VTNR:-1}"
-    rm -f "$XINITRC" "$OPENBOX_RC"
+    rm -f "$XINITRC"
 fi
 
 info "Registro de la instalación: $HOME/install.log"
