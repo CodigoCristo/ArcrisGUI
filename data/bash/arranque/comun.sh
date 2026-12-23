@@ -108,6 +108,27 @@ arranque_crear_entrada_uefi() {
     fi
 }
 
+# Resolución de la pantalla, para elegir el tamaño del tema del menú de arranque
+# (GRUB y rEFInd no agrandan letras ni iconos con la resolución).
+# Imprime "ancho alto" de la pantalla (la mayor, si hay varias). Si no se puede
+# saber no imprime nada y devuelve 1.
+arranque_pantalla() {
+    local archivo tam ancho alto mejor_ancho=0 mejor_alto=0
+
+    for archivo in /sys/class/graphics/fb*/virtual_size; do
+        [ -r "$archivo" ] || continue
+        tam=$(cat "$archivo" 2>/dev/null) || continue
+        ancho="${tam%,*}"
+        alto="${tam#*,}"
+        if [[ "$ancho" =~ ^[0-9]+$ && "$alto" =~ ^[0-9]+$ ]] && [ "$alto" -gt "$mejor_alto" ]; then
+            mejor_ancho="$ancho"
+            mejor_alto="$alto"
+        fi
+    done
+
+    [ "$mejor_alto" -gt 0 ] && echo "$mejor_ancho $mejor_alto"
+}
+
 # Microcódigo de la CPU, si está instalado (va delante del initramfs).
 # Imprime el nombre del archivo dentro de /boot, o nada.
 arranque_microcodigo() {

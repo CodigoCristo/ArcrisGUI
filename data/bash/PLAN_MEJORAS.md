@@ -60,12 +60,14 @@ data/bash/
 ├── arranque/                  comun.sh, grub.sh, systemd-boot.sh, refind.sh, limine.sh,
 │                              otros-sistemas.sh (os-prober), plymouth.sh (animación de arranque),
 │                              grub-aspecto.sh (tema, entradas e iconos del menú de GRUB)
+│                              (el aspecto de Limine y de rEFInd lo pone cada uno en su script)
 ├── drivers/                   video.sh, audio.sh, wifi.sh, bluetooth.sh
 ├── escritorios/               comun.sh + un archivo por escritorio (13)
 │   └── wm/                    comun.sh + un archivo por gestor de ventanas (12)
 ├── config/                    Lo que se copia al sistema instalado:
 │                              btrfs/ i3/ mango/ rofi/ xmonad/ kitty/ clear-arch
-│                              grub/ (tema del menú de arranque) plymouth/ (animaciones)
+│                              grub/ limine/ refind/ (aspecto del menú de arranque)
+│                              plymouth/ (animaciones)
 └── obsoleto/                  Instalador anterior completo y la simulación
 ```
 
@@ -235,12 +237,15 @@ Mismas órdenes que antes, más un caso nuevo: **BIOS + Limine** crea una partic
 
 - **GRUB**: igual que antes. Usa `--efi-directory=$ESP_MONTAJE`, así que funciona
   con la EFI en `/boot` o en `/boot/efi`.
-- **systemd-boot** (UEFI): `bootctl install`, entrada en `loader/entries/arcris.conf`.
+- **systemd-boot** (UEFI): `bootctl install`, entrada en `loader/entries/arch.conf`.
 - **rEFInd** (UEFI): `refind-install` y `refind_linux.conf` con los parámetros correctos.
 - **Limine** (UEFI y BIOS): copia el cargador, `limine.conf` en `/boot/limine/`.
 - Si el gestor elegido no puede funcionar (rEFInd o systemd-boot en BIOS;
   systemd-boot o Limine sin `/boot` en FAT32) **se instala GRUB y se avisa**.
 - os-prober solo se usa con GRUB.
+- **Nombre del sistema.** En todos los menús el sistema se llama «Arch Linux»
+  (Arcris es solo el instalador): entradas de Limine, títulos de systemd-boot y de
+  `refind_linux.conf`, y la entrada UEFI «Arch Linux (Limine)». GRUB ya lo llamaba así.
 
 ### Aspecto de GRUB (`arranque/grub-aspecto.sh`)
 
@@ -263,6 +268,40 @@ se avisa y GRUB queda con su menú de texto.
 
 Los temas se generan con `tools/grub-temas/generar.py` y se capturan arrancando GRUB
 de verdad en QEMU con `tools/grub-temas/capturar.sh`.
+
+### Aspecto de Limine, rEFInd y systemd-boot
+
+Decidido el 22 de diciembre de 2026, a juego con el tema de GRUB (mismo gris, letras
+claras, azul de Arch) y sin logo. Es decoración: si falta la carpeta o falla una copia
+se avisa y el gestor queda con su aspecto de serie.
+
+- **Limine** (`arranque/limine.sh`, BIOS y UEFI). Su menú es una terminal de texto: no
+  tiene iconos. `config/limine/arcris/` trae `aspecto.conf` (fondo, colores y el título
+  «Arch Linux») y `fondo.png`. El script copia el fondo a `/boot/limine/` y escribe las
+  líneas de `aspecto.conf` al principio de `limine.conf`, antes de la primera entrada.
+  Cada entrada lleva además una descripción (`comment: Kernel linux-zen`). El fondo va
+  centrado y acaba en el color liso de relleno, así que sirve para cualquier resolución
+  (Limine agranda la letra solo a partir de 2560x1440): no hacen falta dos tamaños.
+- **rEFInd** (`arranque/refind.sh`, solo UEFI). `config/refind/` trae el tema en dos
+  tamaños, `arcris-1080p` y `arcris-2k` (rEFInd no agranda iconos ni letra). Se elige por
+  el alto de la pantalla (`arranque_pantalla`, en `arranque/comun.sh`, la misma función
+  que usa GRUB): 2K desde 1440. Se copia a `EFI/refind/themes/arcris` (y a `EFI/BOOT`
+  si rEFInd quedó también como cargador por defecto) y se activa añadiendo
+  `include themes/arcris/theme.conf` al final de `refind.conf`. Además se copia el icono
+  de Arch como `/boot/vmlinuz-<kernel>.png`: sin él, cuando `/boot` es la partición EFI,
+  rEFInd no sabe que el kernel es de Arch y pone el icono genérico de Linux.
+  El tema muestra apagar, reiniciar y firmware; `showtools` lleva 12 nombres a propósito,
+  porque rEFInd 0.14 solo sustituye las primeras posiciones de su lista por defecto.
+- **systemd-boot** (`arranque/systemd-boot.sh`, solo UEFI). No tiene temas (menú de texto
+  con colores fijos); se cambió el comportamiento: `timeout 5`, `console-mode auto`
+  (antes `max`, que deja la letra diminuta en pantallas de mucha resolución) y
+  `auto-reboot yes` / `auto-poweroff yes`, que añaden reiniciar y apagar al menú.
+
+Los archivos de `config/limine` y `config/refind` se generan con
+`tools/arranque-temas/generar.py`; `tools/arranque-temas/capturar.py` arranca cada gestor
+de verdad en QEMU (sin tocar ningún disco) y guarda la pantalla. Como `limine` y `refind`
+no hacen falta en el equipo, se pueden tener en una raíz temporal y pasarla con
+`RAIZ_ARRANQUE`.
 
 ### Plymouth (`arranque/plymouth.sh`)
 
@@ -298,8 +337,9 @@ En instalación solo terminal solo se admiten `ly` y `lemurs`.
 
 ### yay
 
-Se instala siempre (lo necesita el instalador). En el paso 10 se desinstala si
-`INSTALL_YAY` no es `true`.
+Se instala siempre (lo necesita el instalador), como `yay-bin`: yay ya compilado, del
+mismo autor, para no descargar Go ni compilarlo durante la instalación. En el paso 10
+se desinstala si `INSTALL_YAY` no es `true`.
 
 ---
 
@@ -449,6 +489,8 @@ Automático, lo que ya funcionaba (para confirmar que nada se rompió):
 Nuevo:
 
 - Cada gestor de arranque en UEFI; GRUB y Limine en BIOS.
+- Aspecto del menú: Limine (BIOS y UEFI) con fondo gris y título «Arch Linux»; rEFInd
+  con sus iconos y el de Arch en el kernel; systemd-boot con «Reboot» y «Power Off».
 - Manual: disco entero; conservando una partición; con LVM; con raíz cifrada.
 - GNOME con LightDM, KDE con `ly`, un gestor de ventanas con SDDM.
 - Repetir una instalación cifrada después de cancelarla a medias.

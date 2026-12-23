@@ -1,6 +1,6 @@
 #!/bin/bash
 # ================================================================================================
-# install.sh — Instalador de Arcris Linux
+# install.sh — Instalador de Arcris (instala Arch Linux)
 # ================================================================================================
 # Este archivo solo decide EL ORDEN. Lo que hace cada fase está en pasos/.
 #
@@ -182,7 +182,7 @@ paso pasos/10-final.sh
 progreso_terminado
 
 echo ""
-echo -e "${GREEN}✓ Instalación de ARCRIS LINUX completada exitosamente!${NC}"
+echo -e "${GREEN}✓ Instalación de Arch Linux completada exitosamente!${NC}"
 echo ""
 # Resumen de lo que no se pudo instalar (queda a la vista en el registro)
 mostrar_paquetes_fallidos || true

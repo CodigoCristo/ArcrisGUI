@@ -15,17 +15,45 @@ esencial install_pacman_chroot_with_retry "limine"
 LIMINE_ORIGEN="/mnt/usr/share/limine"
 [ -d "$LIMINE_ORIGEN" ] || fatal "No existe /usr/share/limine después de instalar Limine"
 
+mkdir -p /mnt/boot/limine
+
+# ── Aspecto ────────────────────────────────────────────────────────────────────
+# Limine dibuja el menú con una terminal de texto (no tiene iconos): lo que se
+# cambia es el fondo, los colores y el título. Viene en config/limine/arcris:
+#   aspecto.conf   opciones que van al principio de limine.conf
+#   fondo.png      fondo; se copia junto a limine.conf
+# Es decoración: si falta o no se puede copiar, se avisa y el menú queda de serie.
+LIMINE_ASPECTO="$ARCRIS_CONFIG/limine/arcris"
+LIMINE_CON_ASPECTO=false
+if [ -f "$LIMINE_ASPECTO/aspecto.conf" ] && [ -f "$LIMINE_ASPECTO/fondo.png" ]; then
+    if cp "$LIMINE_ASPECTO/fondo.png" /mnt/boot/limine/fondo.png; then
+        LIMINE_CON_ASPECTO=true
+        ok "Aspecto de Limine copiado a /boot/limine"
+    else
+        rm -f /mnt/boot/limine/fondo.png
+        aviso "No se pudo copiar el fondo de Limine: el menú tendrá el aspecto de serie"
+    fi
+else
+    aviso "No se encontró el aspecto de Limine en $LIMINE_ASPECTO: el menú tendrá el aspecto de serie"
+fi
+
 # ── Configuración ──────────────────────────────────────────────────────────────
 # Se guarda en /boot/limine/limine.conf, uno de los sitios donde Limine la busca.
 # "boot():" es la partición desde la que Limine leyó su configuración (/boot).
+# Las opciones generales (tiempo de espera y aspecto) tienen que ir antes de la
+# primera entrada del menú.
 LIMINE_PARAMETROS=$(kernel_parametros_completos)
 LIMINE_UCODE=$(arranque_microcodigo)
 
-mkdir -p /mnt/boot/limine
 {
     echo "timeout: 5"
+    if [ "$LIMINE_CON_ASPECTO" = true ]; then
+        echo ""
+        cat "$LIMINE_ASPECTO/aspecto.conf"
+    fi
     echo ""
-    echo "/Arcris Linux"
+    echo "/Arch Linux"
+    echo "    comment: Kernel $SELECTED_KERNEL"
     echo "    protocol: linux"
     echo "    path: boot():/vmlinuz-$SELECTED_KERNEL"
     echo "    cmdline: $LIMINE_PARAMETROS"
@@ -34,7 +62,8 @@ mkdir -p /mnt/boot/limine
 
     if [ -f "/mnt/boot/initramfs-$SELECTED_KERNEL-fallback.img" ]; then
         echo ""
-        echo "/Arcris Linux (reserva)"
+        echo "/Arch Linux (reserva)"
+        echo "    comment: Kernel $SELECTED_KERNEL, con la imagen de reserva"
         echo "    protocol: linux"
         echo "    path: boot():/vmlinuz-$SELECTED_KERNEL"
         echo "    cmdline: $LIMINE_PARAMETROS"
@@ -63,7 +92,7 @@ if [ "$FIRMWARE_TYPE" = "UEFI" ]; then
         ok "Limine copiado también como cargador por defecto (EFI/BOOT)"
     fi
 
-    arranque_crear_entrada_uefi "Arcris Linux (Limine)" '\EFI\limine\BOOTX64.EFI'
+    arranque_crear_entrada_uefi "Arch Linux (Limine)" '\EFI\limine\BOOTX64.EFI'
 else
     [ -f "$LIMINE_ORIGEN/limine-bios.sys" ] || fatal "Limine no trae limine-bios.sys"
 

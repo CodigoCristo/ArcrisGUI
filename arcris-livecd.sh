@@ -24,7 +24,7 @@ set -u
 ARCRIS_REPO="${ARCRIS_REPO:-https://github.com/CodigoCristo/ArcrisGUI.git}"
 ARCRIS_RAMA="${ARCRIS_RAMA:-test}"
 ARCRIS_CARPETA="${ARCRIS_CARPETA:-/root/ArcrisGUI}"
-ARCRIS_CURSOR="${ARCRIS_CURSOR:-36}"
+ARCRIS_CURSOR="${ARCRIS_CURSOR:-48}"
 
 # ── Paquetes ───────────────────────────────────────────────────────────────────
 # El programa es GTK4 + libadwaita puro: no usa Qt, GTK3 ni ningún visor externo

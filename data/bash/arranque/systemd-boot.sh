@@ -35,34 +35,43 @@ SDBOOT_UCODE=$(arranque_microcodigo)
 
 mkdir -p /mnt/boot/loader/entries
 
+# systemd-boot no tiene temas (es un menú de texto con colores fijos); lo que se
+# elige es cómo se comporta:
+#   timeout 5           el menú espera 5 segundos
+#   console-mode auto   systemd-boot elige el tamaño del texto ("max" deja la
+#                       letra diminuta en pantallas de mucha resolución)
+#   auto-reboot / auto-poweroff   añaden al menú «Reboot The System» y
+#                       «Power Off The System»
 cat > /mnt/boot/loader/loader.conf << EOF
-default  arcris.conf
-timeout  3
-console-mode max
+default  arch.conf
+timeout  5
+console-mode auto
 editor   no
+auto-reboot   yes
+auto-poweroff yes
 EOF
 
 {
-    echo "title   Arcris Linux"
+    echo "title   Arch Linux"
     echo "linux   /vmlinuz-$SELECTED_KERNEL"
     [ -n "$SDBOOT_UCODE" ] && echo "initrd  /$SDBOOT_UCODE"
     echo "initrd  /initramfs-$SELECTED_KERNEL.img"
     echo "options $SDBOOT_PARAMETROS"
-} > /mnt/boot/loader/entries/arcris.conf
+} > /mnt/boot/loader/entries/arch.conf
 
 # Entrada de reserva, solo si mkinitcpio generó la imagen "fallback"
 if [ -f "/mnt/boot/initramfs-$SELECTED_KERNEL-fallback.img" ]; then
     {
-        echo "title   Arcris Linux (reserva)"
+        echo "title   Arch Linux (reserva)"
         echo "linux   /vmlinuz-$SELECTED_KERNEL"
         [ -n "$SDBOOT_UCODE" ] && echo "initrd  /$SDBOOT_UCODE"
         echo "initrd  /initramfs-$SELECTED_KERNEL-fallback.img"
         echo "options $SDBOOT_PARAMETROS"
-    } > /mnt/boot/loader/entries/arcris-fallback.conf
+    } > /mnt/boot/loader/entries/arch-fallback.conf
 fi
 
 ok "Entrada de arranque creada:"
-cat /mnt/boot/loader/entries/arcris.conf
+cat /mnt/boot/loader/entries/arch.conf
 
 # Mantener el cargador al día cuando se actualice systemd
 en_chroot "systemctl enable systemd-boot-update.service" || aviso "No se pudo activar systemd-boot-update.service"

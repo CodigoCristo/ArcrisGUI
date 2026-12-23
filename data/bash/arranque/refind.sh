@@ -46,8 +46,8 @@ if [ -n "$REFIND_UCODE" ]; then
 fi
 
 cat > /mnt/boot/refind_linux.conf << EOF
-"Arcris Linux"                 "${REFIND_PARAMETROS}${REFIND_INITRD}"
-"Arcris Linux (solo terminal)" "${REFIND_PARAMETROS}${REFIND_INITRD} systemd.unit=multi-user.target"
+"Arch Linux"                 "${REFIND_PARAMETROS}${REFIND_INITRD}"
+"Arch Linux (solo terminal)" "${REFIND_PARAMETROS}${REFIND_INITRD} systemd.unit=multi-user.target"
 EOF
 ok "Parámetros del kernel escritos en /boot/refind_linux.conf"
 cat /mnt/boot/refind_linux.conf
@@ -69,6 +69,55 @@ for _conf in "$REFIND_DIR/refind.conf" "/mnt$ESP_MONTAJE/EFI/BOOT/refind.conf"; 
     fi
 done
 unset _conf
+
+# ── Aspecto ────────────────────────────────────────────────────────────────────
+# El tema de Arcris viene en dos tamaños (config/refind): rEFInd no agranda los
+# iconos ni la letra con la resolución, así que para pantallas de 2K hay una
+# carpeta con todo más grande. Se copia a themes/arcris, dentro de la carpeta de
+# rEFInd, y se activa con una línea «include» al final de refind.conf.
+# Es decoración: si algo falla se avisa y rEFInd queda con su aspecto de serie.
+REFIND_TEMAS="$ARCRIS_CONFIG/refind"
+REFIND_TEMA_VARIANTE="arcris-1080p"
+if read -r _ancho _alto < <(arranque_pantalla); then
+    info "Pantalla detectada: ${_ancho}x${_alto}"
+    [ "$_alto" -ge 1440 ] && REFIND_TEMA_VARIANTE="arcris-2k"
+else
+    info "No se pudo leer la resolución de la pantalla: se usa el tema de 1080p"
+fi
+unset _ancho _alto
+
+if [ -f "$REFIND_TEMAS/$REFIND_TEMA_VARIANTE/theme.conf" ]; then
+    # En EFI/refind y, si rEFInd también quedó como cargador por defecto, en EFI/BOOT
+    for _dir in "$REFIND_DIR" "/mnt$ESP_MONTAJE/EFI/BOOT"; do
+        [ -f "$_dir/refind.conf" ] || continue
+
+        rm -rf "$_dir/themes/arcris"
+        mkdir -p "$_dir/themes"
+        if cp -r "$REFIND_TEMAS/$REFIND_TEMA_VARIANTE" "$_dir/themes/arcris"; then
+            if ! grep -q '^include themes/arcris/theme.conf' "$_dir/refind.conf"; then
+                echo "include themes/arcris/theme.conf" >> "$_dir/refind.conf"
+            fi
+            ok "Tema de rEFInd: $REFIND_TEMA_VARIANTE (en ${_dir#/mnt}/themes/arcris)"
+        else
+            rm -rf "$_dir/themes/arcris"
+            aviso "No se pudo copiar el tema de rEFInd a ${_dir#/mnt}: queda con su aspecto de serie"
+        fi
+    done
+    unset _dir
+
+    # Icono del kernel. rEFInd usa como icono una imagen con el mismo nombre que
+    # el kernel, a su lado. Sin ella, cuando /boot es la partición EFI no puede
+    # saber que es Arch y pone el icono genérico de Linux.
+    if [ -f "/mnt/boot/vmlinuz-$SELECTED_KERNEL" ]; then
+        if cp "$REFIND_TEMAS/$REFIND_TEMA_VARIANTE/icons/os_arch.png" "/mnt/boot/vmlinuz-$SELECTED_KERNEL.png"; then
+            ok "Icono de Arch puesto al kernel (/boot/vmlinuz-$SELECTED_KERNEL.png)"
+        else
+            aviso "No se pudo poner el icono de Arch al kernel: rEFInd mostrará el genérico de Linux"
+        fi
+    fi
+else
+    aviso "No se encontró el tema de rEFInd en $REFIND_TEMAS/$REFIND_TEMA_VARIANTE: queda con su aspecto de serie"
+fi
 
 ok "rEFInd instalado correctamente"
 pausa

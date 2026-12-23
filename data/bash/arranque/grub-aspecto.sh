@@ -28,27 +28,10 @@ _grub_ajuste() {
 GRUB_TEMAS_ORIGEN="$ARCRIS_CONFIG/grub"
 GRUB_TEMA_DESTINO="/boot/grub/themes/arcris"
 
-# Imprime "ancho alto" de la pantalla (la mayor, si hay varias). Vacío si no se sabe.
-_grub_pantalla() {
-    local archivo tam ancho alto mejor_ancho=0 mejor_alto=0
-
-    for archivo in /sys/class/graphics/fb*/virtual_size; do
-        [ -r "$archivo" ] || continue
-        tam=$(cat "$archivo" 2>/dev/null) || continue
-        ancho="${tam%,*}"
-        alto="${tam#*,}"
-        if [[ "$ancho" =~ ^[0-9]+$ && "$alto" =~ ^[0-9]+$ ]] && [ "$alto" -gt "$mejor_alto" ]; then
-            mejor_ancho="$ancho"
-            mejor_alto="$alto"
-        fi
-    done
-
-    [ "$mejor_alto" -gt 0 ] && echo "$mejor_ancho $mejor_alto"
-}
-
+# La resolución la da arranque_pantalla (arranque/comun.sh).
 GRUB_PANTALLA_ANCHO=0
 GRUB_PANTALLA_ALTO=0
-if read -r GRUB_PANTALLA_ANCHO GRUB_PANTALLA_ALTO < <(_grub_pantalla); then
+if read -r GRUB_PANTALLA_ANCHO GRUB_PANTALLA_ALTO < <(arranque_pantalla); then
     info "Pantalla detectada: ${GRUB_PANTALLA_ANCHO}x${GRUB_PANTALLA_ALTO}"
 else
     GRUB_PANTALLA_ANCHO=0

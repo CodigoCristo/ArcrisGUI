@@ -279,7 +279,7 @@ if [ "$MULTIPLE_OS_DETECTED" = true ]; then
         echo -e "${GREEN}✓ Configuración GRUB actualizada (${GRUB_ENTRIES} entradas de menú)${NC}"
     else
         echo -e "${YELLOW}⚠ No se detectaron otros sistemas operativos${NC}"
-        echo -e "${CYAN}  • Solo se encontró el sistema Arcris Linux actual${NC}"
+        echo -e "${CYAN}  • Solo se encontró el sistema Arch Linux actual${NC}"
     fi
 
     # Limpiar montajes y directorios temporales

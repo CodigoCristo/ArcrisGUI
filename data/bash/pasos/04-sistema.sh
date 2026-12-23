@@ -64,8 +64,10 @@ install_pacman_chroot_with_retry "xdg-user-dirs"
 
 # yay se instala siempre: el instalador lo necesita para los paquetes de AUR.
 # Si el usuario no lo eligió en Extras, se quita en el último paso.
+# Se usa yay-bin, que es yay ya compilado (mismo autor): evita descargar Go y
+# compilarlo durante la instalación. Deja el mismo programa, /usr/bin/yay.
 titulo "Instalando yay (AUR)"
-install_aur_with_retry "yay"
+install_aur_with_retry "yay-bin"
 install_aur_with_retry "alsi"
 
 # ── initramfs ──────────────────────────────────────────────────────────────────

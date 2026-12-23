@@ -38,8 +38,14 @@ if [ "$INSTALL_YAY" = "true" ]; then
     ok "yay se queda instalado (elegido en Extras)"
 else
     info "yay no se eligió en Extras: se desinstala"
-    en_chroot "pacman -Q yay-debug >/dev/null 2>&1 && pacman -Rns --noconfirm yay-debug; exit 0"
-    en_chroot "pacman -Rns --noconfirm yay" || aviso "No se pudo desinstalar yay"
+    # Se instaló como yay-bin; por si acaso se quita también la versión compilada
+    # (yay) y su paquete de depuración, que pueden venir de una instalación anterior.
+    for _paquete_yay in yay-bin-debug yay-debug yay-bin yay; do
+        if en_chroot "pacman -Q $_paquete_yay >/dev/null 2>&1"; then
+            en_chroot "pacman -Rns --noconfirm $_paquete_yay" || aviso "No se pudo desinstalar $_paquete_yay"
+        fi
+    done
+    unset _paquete_yay
 fi
 
 # ── Permisos del home ──────────────────────────────────────────────────────────
