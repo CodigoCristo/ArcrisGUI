@@ -292,6 +292,15 @@ se avisa y el gestor queda con su aspecto de serie.
   rEFInd no sabe que el kernel es de Arch y pone el icono genérico de Linux.
   El tema muestra apagar, reiniciar y firmware; `showtools` lleva 12 nombres a propósito,
   porque rEFInd 0.14 solo sustituye las primeras posiciones de su lista por defecto.
+  **Que no se liste a sí mismo.** Cuando el script copia rEFInd también como cargador por
+  defecto (`EFI/BOOT`), el que arranca encuentra la otra copia y la pone en el menú como
+  un sistema más (comprobado en QEMU arrancando por las dos vías). Por eso se añaden a los
+  dos `refind.conf` las líneas `dont_scan_dirs +,<GUID>:/EFI/BOOT` y
+  `dont_scan_files +,<GUID>:/EFI/refind/refind_x64.efi`, con el GUID de la partición EFI:
+  la exclusión vale solo para esa partición, porque en otros discos `EFI/BOOT` es por
+  donde arrancan los USB y otros sistemas. En un disco MBR no hay GUID: se excluye solo
+  `refind_x64.efi` por su nombre y la copia de `EFI/BOOT` puede salir como «Fallback boot
+  loader». Si `EFI/BOOT` es de otro sistema no se copia rEFInd ni se excluye nada.
 - **systemd-boot** (`arranque/systemd-boot.sh`, solo UEFI). No tiene temas (menú de texto
   con colores fijos); se cambió el comportamiento: `timeout 5`, `console-mode auto`
   (antes `max`, que deja la letra diminuta en pantallas de mucha resolución) y
@@ -334,6 +343,13 @@ a los hooks de antes si hace falta y la instalación continúa.
 Con `auto` no se hace nada. Con otro valor se instala el elegido, **se desactiva
 el servicio del que trae el escritorio sin desinstalarlo** y se activa el nuevo.
 En instalación solo terminal solo se admiten `ly` y `lemurs`.
+
+### Fondo de pantalla (`ARCRIS_FONDO`, `lib/comun.sh`)
+
+`copiar_fondo` lo usan LightDM (slick-greeter) y varios escritorios y gestores de ventanas.
+El fondo se toma del LiveCD de Arcris (`/home/arcris/.config/xfce4/backgroundarch.jpg`) y,
+si no existe (LiveCD oficial de Arch), del propio programa: `data/img/backgroundarch.jpg`,
+que es la misma imagen. Antes, desde el LiveCD oficial no se copiaba ningún fondo.
 
 ### yay
 

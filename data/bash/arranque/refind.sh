@@ -23,10 +23,12 @@ REFIND_DIR="/mnt$ESP_MONTAJE/EFI/refind"
 [ -d "$REFIND_DIR" ] || fatal "No se creó EFI/refind en la partición EFI"
 
 # Cargador por defecto de la partición EFI, si no pisa el de otro sistema
+REFIND_COPIA_POR_DEFECTO=false
 if arranque_puede_escribir_cargador_por_defecto && [ -f "$REFIND_DIR/refind_x64.efi" ]; then
     mkdir -p "/mnt$ESP_MONTAJE/EFI/BOOT"
     cp -r "$REFIND_DIR/." "/mnt$ESP_MONTAJE/EFI/BOOT/"
     cp "$REFIND_DIR/refind_x64.efi" "/mnt$ESP_MONTAJE/EFI/BOOT/BOOTX64.EFI"
+    REFIND_COPIA_POR_DEFECTO=true
     ok "rEFInd copiado también como cargador por defecto (EFI/BOOT)"
 fi
 
@@ -69,6 +71,39 @@ for _conf in "$REFIND_DIR/refind.conf" "/mnt$ESP_MONTAJE/EFI/BOOT/refind.conf"; 
     fi
 done
 unset _conf
+
+# ── Que rEFInd no se liste a sí mismo ──────────────────────────────────────────
+# Con rEFInd copiado en dos carpetas (EFI/refind y EFI/BOOT), el que arranca
+# encuentra la otra copia y la pone en el menú como un sistema más. Se excluyen
+# las dos, pero solo en ESTA partición EFI (identificada por su GUID): en otros
+# discos, EFI/BOOT es por donde arrancan los USB y otros sistemas.
+if [ "$REFIND_COPIA_POR_DEFECTO" = true ]; then
+    REFIND_ESP_GUID=$(lsblk -no PARTUUID "$(findmnt -no SOURCE "/mnt$ESP_MONTAJE" 2>/dev/null)" 2>/dev/null | head -1)
+    # En un disco MBR el identificador no es un GUID y rEFInd no lo reconoce
+    if [[ ! "$REFIND_ESP_GUID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]; then
+        REFIND_ESP_GUID=""
+    fi
+
+    for _conf in "$REFIND_DIR/refind.conf" "/mnt$ESP_MONTAJE/EFI/BOOT/refind.conf"; do
+        [ -f "$_conf" ] || continue
+        grep -q '^dont_scan_files .*refind_x64.efi' "$_conf" && continue
+
+        # El "+" conserva las exclusiones que rEFInd trae de serie
+        if [ -n "$REFIND_ESP_GUID" ]; then
+            echo "dont_scan_dirs +,$REFIND_ESP_GUID:/EFI/BOOT" >> "$_conf"
+            echo "dont_scan_files +,$REFIND_ESP_GUID:/EFI/refind/refind_x64.efi" >> "$_conf"
+        else
+            echo "dont_scan_files +,refind_x64.efi" >> "$_conf"
+        fi
+    done
+    unset _conf
+
+    if [ -n "$REFIND_ESP_GUID" ]; then
+        ok "rEFInd no mostrará su propia copia en el menú"
+    else
+        info "No se pudo leer el GUID de la partición EFI: la copia de EFI/BOOT puede aparecer en el menú como «Fallback boot loader»"
+    fi
+fi
 
 # ── Aspecto ────────────────────────────────────────────────────────────────────
 # El tema de Arcris viene en dos tamaños (config/refind): rEFInd no agranda los

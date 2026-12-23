@@ -21,10 +21,15 @@ NC='\033[0m' # No Color
 # ARCRIS_DIR      carpeta de estos scripts (data/bash). La define install.sh.
 # ARCRIS_CONFIG   archivos que se copian al sistema instalado (btrfs, i3, mango, xmonad…)
 # ARCRIS_DATOS    configuración general del programa (pacman.conf, bashrc, sudoers, zshrc)
-# ARCRIS_FONDO    fondo de pantalla del LiveCD que se copia al sistema instalado
+# ARCRIS_FONDO    fondo de pantalla que se copia al sistema instalado: el del LiveCD
+#                 de Arcris y, si no existe (LiveCD oficial de Arch), el que viene
+#                 con el programa en data/img
 ARCRIS_CONFIG="${ARCRIS_CONFIG:-$ARCRIS_DIR/config}"
 ARCRIS_DATOS="${ARCRIS_DATOS:-$(dirname "$ARCRIS_DIR")/config}"
-ARCRIS_FONDO="${ARCRIS_FONDO:-/home/arcris/.config/xfce4/backgroundarch.jpg}"
+if [ -z "${ARCRIS_FONDO:-}" ]; then
+    ARCRIS_FONDO="/home/arcris/.config/xfce4/backgroundarch.jpg"
+    [ -f "$ARCRIS_FONDO" ] || ARCRIS_FONDO="$(dirname "$ARCRIS_DIR")/img/backgroundarch.jpg"
+fi
 
 # ------------------------------------------------------------------------------------------------
 # Mensajes
