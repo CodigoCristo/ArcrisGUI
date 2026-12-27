@@ -83,6 +83,10 @@ trap al_salir EXIT
 : "${WINDOW_MANAGER:=}"
 : "${SELECTED_KERNEL:=linux}"
 : "${DRIVER_VIDEO:=Open Source}"
+# El driver nvidia-340xx se retiró del instalador (el paquete de AUR ya no
+# compila con los kernels actuales). Si un variables.sh antiguo aún lo pide,
+# esas tarjetas van con el driver libre.
+[[ "$DRIVER_VIDEO" == "nvidia-340xx-dkms" ]] && DRIVER_VIDEO="Open Source"
 : "${DRIVER_AUDIO:=Alsa Audio}"
 : "${DRIVER_WIFI:=Ninguno}"
 : "${DRIVER_BLUETOOTH:=Ninguno}"

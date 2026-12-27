@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Displays
+Name[es]=Pantallas
+GenericName=Screen resolution and layout
+GenericName[es]=Resolución y disposición de las pantallas
+Comment=Change the resolution, scale and position of the monitors
+Comment[es]=Cambiar la resolución, la escala y la posición de los monitores
+Exec=mist-pantallas
+Icon=preferences-desktop-display
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=monitor;resolution;screen;display;pantalla;resolución;escala;
+OnlyShowIn=mist;

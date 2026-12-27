@@ -132,7 +132,7 @@
                                 <property name="audible-bell">false</property>
                                 <property name="scroll-on-output">true</property>
                                 <property name="scroll-on-keystroke">true</property>
-                                <property name="scrollback-lines">1000</property>
+                                <property name="scrollback-lines">10000</property>
                                 <property name="sensitive">false</property>
                               </object>
                             </child>
@@ -146,11 +146,25 @@
               </object>
             </child>
 
-            <!-- Pie: botón para ver el registro detallado -->
+            <!-- Pie: botón para pausar la instalación y botón para ver el
+                 registro detallado -->
             <child>
               <object class="GtkBox">
                 <property name="halign">end</property>
                 <property name="margin-top">6</property>
+                <property name="spacing">8</property>
+                <child>
+                  <object class="GtkButton" id="pause_button">
+                    <property name="valign">center</property>
+                    <property name="sensitive">false</property>
+                    <property name="child">
+                      <object class="AdwButtonContent" id="pause_button_content">
+                        <property name="icon-name">media-playback-pause-symbolic</property>
+                        <property name="label" translatable="yes">Pausar</property>
+                      </object>
+                    </property>
+                  </object>
+                </child>
                 <child>
                   <object class="GtkToggleButton" id="terminal_button">
                     <property name="valign">center</property>

@@ -3,41 +3,108 @@
 # ================================================================================================
 # Solo define funciones; no hace nada al cargarse. Lo carga pasos/07-escritorio.sh.
 
-# Base común a todos los gestores de ventanas: X.org, gestor de archivos, temas y
-# el gestor de inicio Ly.
+# Base común a todos los gestores de ventanas: X.org, terminal y explorador de
+# reserva, temas y el gestor de inicio Ly.
+#
+# No todos necesitan todas las piezas. Los que ya traen su terminal y su
+# explorador (DWL: foot y rustyfiles; DWM: st y rustyfiles; Mist: kitty y Mist
+# Archivos) no llevan los de reserva, y DWL y Mist, que son de Wayland y traen
+# lo suyo, tampoco el servidor X.org:
+#
+#                  X.org   xterm   pcmanfm y miniaturas
+#   DWL             no      no      no
+#   MIST            no      no      no
+#   DWM             sí      no      no
+#   los demás       sí      sí      sí
+#
+# El tema de Ly lo pone después configurar_gestor_inicio (escritorios/comun.sh).
 instalar_base_wm() {
+    local con_xorg=si con_xterm=si con_pcmanfm=si
+    case "$WINDOW_MANAGER" in
+        "DWL" | "MIST") con_xorg=no; con_xterm=no; con_pcmanfm=no ;;
+        "DWM") con_xterm=no; con_pcmanfm=no ;;
+    esac
+
     echo -e "${GREEN}Instalando gestor de ventanas: $WINDOW_MANAGER${NC}"
 
-    # Instalar X.org y dependencias base para gestores de ventanas
-    echo -e "${CYAN}Instalando servidor X.org y dependencias base...${NC}"
-    install_pacman_chroot_with_retry "xorg-server" #necesarios para correr el entorno gráfico Xorg.
-    install_pacman_chroot_with_retry "xorg-xinit" #necesarios para correr el entorno gráfico Xorg.
-    install_pacman_chroot_with_retry "xorg-xauth" #necesarios para correr el entorno gráfico Xorg.
-    install_pacman_chroot_with_retry "xorg-xrandr" #Configurar pantallas en tiempo real en el entorno gráfico Xorg.
-    install_pacman_chroot_with_retry "xterm" #Terminal para el entorno gráfico Xorg.
-    install_pacman_chroot_with_retry "pcmanfm"
-    install_pacman_chroot_with_retry "gvfs"
+    if [ "$con_xorg" = si ]; then
+        echo -e "${CYAN}Instalando servidor X.org...${NC}"
+        install_pacman_chroot_with_retry "xorg-server" #necesarios para correr el entorno gráfico Xorg.
+        install_pacman_chroot_with_retry "xorg-xinit" #necesarios para correr el entorno gráfico Xorg.
+        install_pacman_chroot_with_retry "xorg-xauth" #necesarios para correr el entorno gráfico Xorg.
+        install_pacman_chroot_with_retry "xorg-xrandr" #Configurar pantallas en tiempo real en el entorno gráfico Xorg.
+    fi
+    if [ "$con_xterm" = si ]; then
+        install_pacman_chroot_with_retry "xterm" #Terminal para el entorno gráfico Xorg.
+    fi
+    if [ "$con_pcmanfm" = si ]; then
+        install_pacman_chroot_with_retry "pcmanfm"
+        # Miniaturas de imágenes, videos y documentos en el explorador
+        install_pacman_chroot_with_retry "tumbler"
+        install_pacman_chroot_with_retry "ffmpegthumbnailer"
+        install_pacman_chroot_with_retry "libgsf"
+    fi
+
+    echo -e "${CYAN}Instalando dependencias base...${NC}"
+    install_pacman_chroot_with_retry "gvfs"               # papelera y unidades en el explorador
     install_pacman_chroot_with_retry "lm_sensors"
-    install_pacman_chroot_with_retry "tumbler"
-    install_pacman_chroot_with_retry "ffmpegthumbs"
-    install_pacman_chroot_with_retry "ffmpegthumbnailer"
     install_pacman_chroot_with_retry "freetype2"
-    install_pacman_chroot_with_retry "libgsf"
     install_pacman_chroot_with_retry "gdk-pixbuf2"
     install_pacman_chroot_with_retry "fontconfig"
     install_pacman_chroot_with_retry "gnome-keyring"
     install_pacman_chroot_with_retry "gnome-themes-extra"
     install_pacman_chroot_with_retry "adwaita-icon-theme"
+    install_pacman_chroot_with_retry "brightnessctl"
+
     # Instalar Ly display manager
     echo -e "${CYAN}Instalando Ly display manager...${NC}"
     install_yay_chroot_with_retry "ly"
-    install_pacman_chroot_with_retry "xorg-xauth"
-    install_pacman_chroot_with_retry "brightnessctl"
     chroot /mnt /bin/bash -c "systemctl enable ly@tty1.service" || echo -e "${RED}ERROR: Falló systemctl enable${NC}"
 }
 
+# Explorador de archivos rustyfiles (está en AUR), en tema oscuro.
+# Si no se puede instalar (sin yay, sin red), se instala pcmanfm en su lugar.
+# Devuelve 0 si rustyfiles quedó instalado y 1 si quedó pcmanfm.
+instalar_explorador_rustyfiles() {
+    local conf="/mnt/home/$USER/.config/rustyfiles/settings.toml"
+
+    install_yay_chroot_with_retry "rustyfiles-bin"
+    if [ ! -x /mnt/usr/bin/rustyfiles ]; then
+        aviso "rustyfiles no quedó instalado: el explorador de archivos será pcmanfm"
+        install_pacman_chroot_with_retry "pcmanfm"
+        return 1
+    fi
+
+    # Por defecto sigue el tema «del sistema», que sin un escritorio completo
+    # es el claro. La plantilla del gestor de ventanas puede traer su archivo.
+    if [ ! -f "$conf" ]; then
+        mkdir -p "$(dirname "$conf")"
+        printf 'backdrop = "solid"\ntheme = "dark"\n' > "$conf"
+    fi
+    return 0
+}
+
+# Ajuste automático de la pantalla en X.org (config/xorg/arcris-pantalla-auto).
+# En una máquina virtual pone 1920x1080 al empezar y después sigue el tamaño de
+# la ventana; en un equipo real enciende el monitor que se enchufe después.
+# Solo se instala: lo lanza el autostart de cada gestor de ventanas.
+instalar_pantalla_auto() {
+    if install -Dm755 "$ARCRIS_CONFIG/xorg/arcris-pantalla-auto" /mnt/usr/local/bin/arcris-pantalla-auto; then
+        ok "Ajuste automático de pantalla instalado (arcris-pantalla-auto)"
+    else
+        aviso "No se pudo instalar arcris-pantalla-auto: la pantalla no se ajustará sola"
+    fi
+}
+
 # Configuración de la terminal Kitty para el usuario (config/kitty/kitty.conf).
+# Si la plantilla del gestor de ventanas ya trajo la suya (DWM), se respeta.
 configurar_kitty() {
+    # Solo si kitty está instalado: no todos los gestores de ventanas lo traen
+    [ -x /mnt/usr/bin/kitty ] || return 0
+    if [ -f "/mnt/home/$USER/.config/kitty/kitty.conf" ]; then
+        info "Kitty ya tiene la configuración de la plantilla"
+        return 0
+    fi
     info "Configurando terminales..."
     mkdir -p "/mnt/home/$USER/.config/kitty"
     cp "$ARCRIS_CONFIG/kitty/kitty.conf" "/mnt/home/$USER/.config/kitty/kitty.conf"
@@ -112,6 +179,21 @@ Comment=A scrollable tiling Wayland compositor
 Exec=niri-session
 Type=Application
 EOF
+            ;;
+        "MIST")
+            # Solo si Mist quedó instalado: mist-sesion lo pone escritorios/wm/mist.sh
+            if [ -x /mnt/usr/local/bin/mist-sesion ]; then
+                cat > /mnt/usr/share/wayland-sessions/mist.desktop << EOF
+[Desktop Entry]
+Name=Mist
+Comment=Mist desktop on its own compositor (mist-comp)
+Comment[es]=Escritorio Mist con su propio compositor (mist-comp)
+Exec=mist-sesion
+TryExec=mist-sesion
+Type=Application
+DesktopNames=mist
+EOF
+            fi
             ;;
         "HYPRLAND")
             cat > /mnt/usr/share/wayland-sessions/hyprland.desktop << EOF

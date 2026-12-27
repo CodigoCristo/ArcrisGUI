@@ -385,8 +385,7 @@ typedef enum {
     GPU_FAMILY_INTEL_OLD,       /* Intel de 2ª/3ª generación: mesa-amber */
     GPU_FAMILY_INTEL,
     GPU_FAMILY_AMD,
-    GPU_FAMILY_NVIDIA_NOUVEAU,  /* NVIDIA anterior a la serie 8: solo nouveau */
-    GPU_FAMILY_NVIDIA_340,      /* GeForce 8/9/100/200/300 */
+    GPU_FAMILY_NVIDIA_NOUVEAU,  /* NVIDIA hasta la serie 300: solo nouveau */
     GPU_FAMILY_NVIDIA_390,      /* Fermi: GeForce 400/500 */
     GPU_FAMILY_NVIDIA_470,      /* Kepler: GeForce 600/700 */
     GPU_FAMILY_NVIDIA_580,      /* Maxwell, Pascal y Volta: GTX 750/900/1000 */
@@ -410,15 +409,18 @@ static gboolean hardware_has_prefix_any(const gchar *text, const gchar * const *
 static GpuFamily hardware_nvidia_family(const gchar *device)
 {
     static const gchar * const maxwell_pascal[] = { "GM", "GP", "GV", NULL };
-    static const gchar * const tesla[] = { "GT2", "G8", "G9", "MCP", "C7", "C8", NULL };
-    static const gchar * const ancient[] = { "NV", "G7", NULL };
+    // GeForce 8/9/100/200/300 (Tesla) y anteriores. Su driver propietario,
+    // el 340xx, ya no se ofrece: el paquete de AUR dejó de seguir al kernel
+    // (sus parches llegan al 6.15), así que van con nouveau.
+    static const gchar * const nouveau_only[] = {
+        "GT2", "G8", "G9", "MCP", "C7", "C8", "NV", "G7", NULL
+    };
 
     if (strstr(device, "RTX"))                        return GPU_FAMILY_NVIDIA_OPEN;
     if (hardware_has_prefix_any(device, maxwell_pascal)) return GPU_FAMILY_NVIDIA_580;
     if (g_str_has_prefix(device, "GK"))               return GPU_FAMILY_NVIDIA_470;
     if (g_str_has_prefix(device, "GF"))               return GPU_FAMILY_NVIDIA_390;
-    if (hardware_has_prefix_any(device, tesla))       return GPU_FAMILY_NVIDIA_340;
-    if (hardware_has_prefix_any(device, ancient))     return GPU_FAMILY_NVIDIA_NOUVEAU;
+    if (hardware_has_prefix_any(device, nouveau_only)) return GPU_FAMILY_NVIDIA_NOUVEAU;
 
     // Turing (TU), Ampere (GA), Ada (AD), Blackwell (GB) y lo que venga
     // después: una NVIDIA que lspci aún no conoce es casi siempre nueva.
@@ -486,7 +488,6 @@ static VideoDriverType hardware_recommend_video_driver(GPtrArray *gpus, const gc
         case GPU_FAMILY_NVIDIA_580:  return VIDEO_DRIVER_NVIDIA_580XX;
         case GPU_FAMILY_NVIDIA_470:  return VIDEO_DRIVER_NVIDIA_470XX;
         case GPU_FAMILY_NVIDIA_390:  return VIDEO_DRIVER_NVIDIA_390XX;
-        case GPU_FAMILY_NVIDIA_340:  return VIDEO_DRIVER_NVIDIA_340XX;
         case GPU_FAMILY_INTEL_OLD:   return VIDEO_DRIVER_MESA_AMBER;
         case GPU_FAMILY_VIRTUAL:     return VIDEO_DRIVER_VIRTUAL_MACHINE;
         default:                     return VIDEO_DRIVER_OPEN_SOURCE;
@@ -951,7 +952,6 @@ const char* window_hardware_get_video_driver_name(VideoDriverType driver)
         case VIDEO_DRIVER_NVIDIA_580XX:     return "nvidia-580xx-dkms";
         case VIDEO_DRIVER_NVIDIA_470XX:     return "nvidia-470xx-dkms";
         case VIDEO_DRIVER_NVIDIA_390XX:     return "nvidia-390xx-dkms";
-        case VIDEO_DRIVER_NVIDIA_340XX:     return "nvidia-340xx-dkms";
         case VIDEO_DRIVER_MESA_AMBER:       return "mesa-amber";
         case VIDEO_DRIVER_VIRTUAL_MACHINE:  return "Máquina Virtual";
         default: return "Desconocido";
@@ -1358,7 +1358,7 @@ void window_hardware_update_language(WindowHardwareData *data)
             // Sustituir el ítem cambia la selección de forma transitoria:
             // que los handlers no lo tomen por una elección del usuario.
             g_hardware_suppress_changes = TRUE;
-            gtk_string_list_splice(model, 9, 1, (const char * const[]){vm, NULL});
+            gtk_string_list_splice(model, VIDEO_DRIVER_VIRTUAL_MACHINE, 1, (const char * const[]){vm, NULL});
             adw_combo_row_set_selected(data->driver_video_combo, sel);
             g_hardware_suppress_changes = FALSE;
         }

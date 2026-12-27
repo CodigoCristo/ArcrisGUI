@@ -46,7 +46,8 @@ export HOSTNAME="arcris"
 # La contraseña del usuario también será la contraseña de root
 export PASSWORD_ROOT="123"
 
-INSTALLATION_TYPE="TERMINAL"
+INSTALLATION_TYPE="WINDOW_MANAGER"
+WINDOW_MANAGER="MIST"
 
 # Kernel seleccionado
 SELECTED_KERNEL="linux"

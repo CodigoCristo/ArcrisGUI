@@ -6,7 +6,7 @@
 #   INSTALLATION_TYPE     TERMINAL | DESKTOP | WINDOW_MANAGER
 #   DESKTOP_ENVIRONMENT   GNOME | KDE | XFCE4 | BUDGIE | CINNAMON | LXDE | LXQT | COSMIC | MATE |
 #                         CUTEFISH | UKUI | PANTHEON | ENLIGHTENMENT       → escritorios/<nombre>.sh
-#   WINDOW_MANAGER        HYPRLAND | NIRI | SWAY | MANGO | DWL | DWM | I3WM | BSPWM | QTITLE |
+#   WINDOW_MANAGER        HYPRLAND | MIST | NIRI | SWAY | MANGO | DWL | DWM | I3WM | BSPWM | QTITLE |
 #                         AWESOME | XMONAD | OPENBOX                       → escritorios/wm/<nombre>.sh
 #   DISPLAY_MANAGER       auto | sddm | lightdm | atrium | ly | lemurs     (ver escritorios/comun.sh)
 
@@ -79,6 +79,7 @@ case "$INSTALLATION_TYPE" in
             "DWM")             WM_ARCHIVO="dwm" ;;
             "DWL")             WM_ARCHIVO="dwl" ;;
             "HYPRLAND")        WM_ARCHIVO="hyprland" ;;
+            "MIST")            WM_ARCHIVO="mist" ;;
             "MANGO")           WM_ARCHIVO="mango" ;;
             "NIRI")            WM_ARCHIVO="niri" ;;
             "OPENBOX")         WM_ARCHIVO="openbox" ;;

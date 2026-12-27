@@ -1,0 +1,19 @@
+Tema de Arcris para Lemurs (https://github.com/coastalwhite/lemurs), versión 0.4
+
+Lemurs dibuja en la consola de texto: no admite imagen de fondo ni dibujos. Lo
+que deja cambiar son colores y textos. Este tema pone el gris de
+backgroundarch.jpg de fondo y el azul de Arch en el marco y en el campo en que
+se está escribiendo.
+
+  ajustes.conf            los valores de /etc/lemurs/config.toml que cambia
+  colores.sh              pone en la consola los dos colores exactos del tema
+  10-arcris-colores.conf  añadido al servicio de Lemurs que ejecuta colores.sh
+
+Los dos colores se cambian solo en la consola de Lemurs (tty2) y siguen puestos
+en ella hasta reiniciar: si desde Lemurs se entra en una sesión de consola en
+esa misma consola, el negro se verá gris muy oscuro y el cian claro, azul. Se
+quita con:  printf '\033]R'
+
+Para volver al aspecto de serie de Lemurs:
+  cp /etc/lemurs/config.toml.antes-de-arcris /etc/lemurs/config.toml
+  rm /etc/systemd/system/lemurs.service.d/10-arcris-colores.conf

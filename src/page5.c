@@ -29,6 +29,7 @@ static const char* DE_NAMES[] = {
 // Nombres de los gestores de ventanas
 static const char* WM_NAMES[] = {
     "HYPRLAND",
+    "MIST",
     "NIRI",
     "SWAY",
     "MANGO",
@@ -62,6 +63,7 @@ static const char* DE_IMAGE_RESOURCES[] = {
 // Recursos de imágenes para WM
 static const char* WM_IMAGE_RESOURCES[] = {
     "/org/gtk/arcris/HYPRLAND.png",
+    "/org/gtk/arcris/MIST.png",
     "/org/gtk/arcris/NIRI.png",
     "/org/gtk/arcris/SWAY.png",
     "/org/gtk/arcris/MANGO.png",
@@ -490,7 +492,7 @@ static const char *page5_wm_var_name(WindowManagerType wm)
 {
     /* Orden exacto del enum WindowManagerType en page5.h */
     static const char *wm_names[] = {
-        "HYPRLAND", "NIRI", "SWAY", "MANGO", "DWL", "DWM", "I3WM",
+        "HYPRLAND", "MIST", "NIRI", "SWAY", "MANGO", "DWL", "DWM", "I3WM",
         "BSPWM", "QTITLE", "AWESOME", "XMONAD", "OPENBOX"
     };
     return ((guint)wm < G_N_ELEMENTS(wm_names)) ? wm_names[wm] : "HYPRLAND";

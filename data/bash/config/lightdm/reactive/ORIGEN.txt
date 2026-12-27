@@ -1,0 +1,28 @@
+Tema «reactive» para lightdm-webkit2-greeter, versión 0.4.9
+Autor: Neeraj — https://github.com/gitneeraj/lightdm-webkit2-theme-reactive
+Archivo publicado: https://github.com/gitneeraj/lightdm-webkit2-theme-reactive/releases/download/0.4.9/lightdm-webkit2-theme-reactive-0.4.9.tar.gz
+sha512: cc3aa149b7314ba7a98998d55b844aa4fe57b2d68fe54b4195b7a0a66c0e574607748a9e1835eccef928f08dcb73716600aa90b587a2ebbe7878d06c9d14f3e8
+
+Licencia: MIT, según la declara su autor en el paquete de AUR
+«lightdm-webkit2-theme-reactive». El repositorio no trae archivo de licencia.
+Las letras (fonts/) son Lato, con licencia SIL Open Font License 1.1.
+Las imágenes de los escritorios (images/sessions/) vienen, según el autor, del
+tema «glorious» de manilarome.
+
+Cambios hechos por Arcris (tools/lightdm-tema/generar.py):
+  - assets/index.1eb3f0ad.js: el modo oscuro viene activado y el botón
+    «Dark / Light» no se muestra.
+  - assets/vendor.ee186dc1.js y assets/index.1eb3f0ad.js: las pantallas del
+    tema (escritorios, apagar, ajustes) se abren sin cambiar la dirección de
+    la página. Tal como se publica, con el WebKit actual (webkit2gtk-4.1 2.54)
+    la pantalla queda en negro al pulsar esos botones.
+  - assets/index.996838dc.css: unas reglas al final para que los escritorios
+    salgan en una lista vertical con su nombre, sin iconos, y para que la
+    fecha y la hora queden en el centro de la barra de arriba.
+  - assets/index.1eb3f0ad.js: el reloj pone primero la hora, en formato de
+    12 horas con A.M. / P.M., sin segundos y con los minutos de dos cifras, y
+    después la fecha del equipo (el original mostraba la fecha de UTC).
+  - images/default-profile.png: el logo de Arch Linux en lugar de la silueta.
+    «Arch Linux» y su logo son marcas del proyecto Arch Linux.
+  - images/profiles/captain.png y stark.png: quitados (solo los usa la
+    demostración web del tema).

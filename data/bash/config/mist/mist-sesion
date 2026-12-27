@@ -1,0 +1,181 @@
+#!/bin/sh
+# ================================================================================================
+# mist-sesion — Arranca el escritorio Mist (lo instala Arcris en /usr/local/bin)
+# ================================================================================================
+# Es lo que ejecuta el gestor de inicio (Ly, SDDM…) al elegir la sesión «Mist»:
+# /usr/share/wayland-sessions/mist.desktop  →  Exec=mist-sesion
+#
+# Mist son dos piezas: el compositor (mist-comp, quien dibuja las ventanas) y la
+# interfaz (mist-ui: barra, dock, isla, tarjetas, Ajustes…). Este script prepara
+# el entorno y arranca el compositor; el compositor arranca la interfaz porque
+# así lo dice ~/.config/mist/comp.conf (línea «exec ~/.local/bin/mist-ui»).
+#
+# La versión publicada de Mist (la que instala Arcris) trae los programas pero
+# no un script de sesión; por eso existe este. Hace lo mismo que el «start-mist»
+# del repositorio de Mist y, además, cuatro cosas que Mist no resuelve solo en un
+# equipo recién instalado (apartados 3, 4, 5 y 6).
+#
+#   Registro del compositor:  ~/.cache/mist/comp.log   (el anterior: comp.log.old)
+#   Registro de la interfaz:  ~/.cache/mist/ui.log
+#   Salir de Mist a la fuerza: Ctrl+Alt+Retroceso      Otra consola: Ctrl+Alt+F2
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
+DATOS="${XDG_DATA_HOME:-$HOME/.local/share}/mist/shell"   # scripts, sombreadores e iconos de Mist
+mkdir -p "$HOME/.cache/mist" "$CONFIG/mist"
+
+# ── 1. Entorno de la sesión ────────────────────────────────────────────────────
+export XDG_CURRENT_DESKTOP=mist XDG_SESSION_DESKTOP=mist XDG_SESSION_TYPE=wayland
+unset WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+
+# El gestor de inicio arranca esto con un PATH mínimo. Se toma el que construye
+# el shell del usuario al iniciar sesión, para que los atajos y el menú de inicio
+# encuentren los mismos programas que una terminal.
+ruta=$(timeout 3 "${SHELL:-/bin/sh}" -lc 'printf %s "$PATH"' 2>/dev/null </dev/null) && [ -n "$ruta" ] && PATH="$ruta"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
+export PATH
+
+COMPOSITOR="$HOME/.local/bin/mist-comp"
+[ -x "$COMPOSITOR" ] || COMPOSITOR=$(command -v mist-comp) || {
+    echo "mist-sesion: no encuentro mist-comp (¿se instaló Mist en ~/.local/bin?)" >&2
+    exit 1
+}
+
+# ── 2. hyprctl y kitty ─────────────────────────────────────────────────────────
+# Mist llama por su nombre a dos programas que Arcris no instala. Se le dan con
+# enlaces en una carpeta que solo está en el PATH de esta sesión, de modo que
+# fuera de Mist no existen. Si algún día se instala el programa de verdad, el
+# enlace no se crea y Mist usa ese.
+ENLACES="$HOME/.cache/mist/bin"
+mkdir -p "$ENLACES"
+rm -f "$ENLACES/hyprctl" "$ENLACES/kitty"
+
+# hyprctl: los scripts de Mist (capturas, monitores) preguntan cosas con la
+# herramienta de Hyprland. mist-comp responde en su lugar si se le llama así.
+command -v hyprctl >/dev/null 2>&1 || ln -s "$COMPOSITOR" "$ENLACES/hyprctl"
+
+# kitty: Ajustes, Archivos y el menú de inicio abren la terminal con ese nombre.
+# La terminal instalada es Alacritty; kitty-alacritty traduce las opciones.
+TRADUCTOR=/usr/local/share/arcris-mist/kitty-alacritty
+if ! command -v kitty >/dev/null 2>&1 && [ -x "$TRADUCTOR" ] && command -v alacritty >/dev/null 2>&1; then
+    ln -s "$TRADUCTOR" "$ENLACES/kitty"
+fi
+
+PATH="$ENLACES:$PATH"
+export PATH
+
+# ── 3. Lista de resoluciones ───────────────────────────────────────────────────
+# Mist solo deja elegir las resoluciones que el kernel tiene apuntadas para cada
+# monitor, y esa lista puede estar recortada. Antes de que haya escritorio, quien
+# usa la pantalla es la consola de texto; cuando cambia algo (se enchufa un
+# monitor, o se agranda la ventana de una máquina virtual), el kernel repasa la
+# lista PARA LA CONSOLA y tira todo lo que sea mayor que ella. En una máquina
+# virtual la consola suele ser de 640x480 u 800x600: Mist arrancaba a ese tamaño
+# y «Pantallas» no ofrecía ninguna otra resolución.
+#
+# La lista entera vuelve cuando un programa se la pide al kernel desde cero.
+# Mist 0.6.1 no lo hace (lee la que haya); aquí se pide por él con «modetest -c»,
+# una herramienta de libdrm (viene con Mesa) que solo enumera conectores: no
+# cambia la resolución ni dibuja nada. Se llama una vez por tarjeta gráfica,
+# identificada por su dirección PCI (/sys/class/drm/card1/device → 0000:01:00.0).
+refrescar_resoluciones() {
+    command -v modetest >/dev/null 2>&1 || return 0
+    hecho=no
+    for tarjeta in /sys/class/drm/card[0-9]*; do
+        case "$tarjeta" in *-*) continue ;; esac   # card1-HDMI-A-1 es un conector, no una tarjeta
+        direccion=$(readlink -f "$tarjeta/device" 2>/dev/null)
+        direccion=${direccion##*/}
+        case "$direccion" in
+            ????:??:??.?) timeout 5 modetest -D "pci:$direccion" -c >/dev/null 2>&1 && hecho=si ;;
+        esac
+    done
+    # Tarjeta que no es PCI (o ninguna respondió): que modetest busque la primera
+    [ "$hecho" = si ] || timeout 5 modetest -c >/dev/null 2>&1
+    return 0
+}
+
+# ── 4. Monitor principal ───────────────────────────────────────────────────────
+# En el monitor principal van el dock, la isla, el reloj y las tarjetas. Si Mist
+# no sabe cuál es, NO los dibuja (queda solo la barra). Mist 0.6.1 lo averigua
+# mal con su propio compositor, así que se le dice aquí con MIST_PRIMARY.
+# Si en Ajustes → Pantalla ya se eligió uno (queda en settings.json), se respeta.
+#
+# Los monitores conectados se leen del kernel (/sys/class/drm/card1-HDMI-A-1…),
+# que les da el mismo nombre que usa Mist. La pantalla de un portátil (eDP, LVDS)
+# tiene preferencia; si no hay, el primero conectado.
+monitor_principal() {
+    primero=""
+    for conector in /sys/class/drm/card*-*; do
+        [ "$(cat "$conector/status" 2>/dev/null)" = connected ] || continue
+        nombre=${conector##*/}        # card1-HDMI-A-1
+        nombre=${nombre#card*-}       # HDMI-A-1
+        case "$nombre" in
+            eDP-* | LVDS-* | DSI-*) echo "$nombre"; return ;;
+        esac
+        [ -n "$primero" ] || primero=$nombre
+    done
+    [ -n "$primero" ] && echo "$primero"
+}
+if [ -z "$MIST_PRIMARY" ] && ! grep -qs '"primary"' "$CONFIG/mist/settings.json"; then
+    MIST_PRIMARY=$(monitor_principal)
+    [ -n "$MIST_PRIMARY" ] && export MIST_PRIMARY
+fi
+
+# ── 5. Iconos propios del dock ─────────────────────────────────────────────────
+# Los botones «Inicio» y «Papelera» del dock son dibujos que genera mistd. El
+# dock no los pide nunca, y sin ellos salen con el icono genérico de programa.
+MISTD="$HOME/.local/bin/mistd"
+[ -x "$MISTD" ] || MISTD="$DATOS/scripts/bin/mistd"
+if [ -x "$MISTD" ]; then
+    for dibujo in @start @trash @trash-full; do
+        [ -f "$HOME/.cache/mist/tiles/$dibujo.png" ] || "$MISTD" tiles "$dibujo" >/dev/null 2>&1
+    done
+fi
+
+# ── 6. Portales (capturas, compartir pantalla, «Abrir archivo…») ───────────────
+# xdg-desktop-portal decide por XDG_CURRENT_DESKTOP qué programa atiende cada
+# cosa. Para «mist» no hay nada previsto: se le dice con este archivo.
+origen=/usr/local/share/arcris-mist/mist-portals.conf
+destino="$CONFIG/xdg-desktop-portal/mist-portals.conf"
+if [ -f "$origen" ] && ! cmp -s "$origen" "$destino"; then
+    mkdir -p "$CONFIG/xdg-desktop-portal" && cp "$origen" "$destino"
+fi
+# La ventana que pregunta «¿qué pantalla compartir?» es la del propio Mist
+selector="$DATOS/scripts/share-picker.sh"
+portal_hypr="$CONFIG/hypr/xdph.conf"
+if [ -x "$selector" ] && ! grep -qs custom_picker_binary "$portal_hypr"; then
+    mkdir -p "$CONFIG/hypr"
+    printf 'screencopy {\n    custom_picker_binary = %s\n}\n' "$selector" >> "$portal_hypr"
+fi
+
+# ── 7. Arrancar el compositor ──────────────────────────────────────────────────
+REGISTRO="$HOME/.cache/mist/comp.log"
+[ -f "$REGISTRO" ] && mv -f "$REGISTRO" "$REGISTRO.old"
+export RUST_LOG="${RUST_LOG:-warn,mist_comp=info,smithay::backend::drm::device::fd=error}" RUST_BACKTRACE=1
+
+# mist-comp avisa con su código de salida de cómo terminó:
+#   0, 129, 130, 143   se cerró la sesión (o se apagó el equipo): se acaba aquí
+#   75                 pidió reiniciarse (tras una actualización): se arranca otra vez
+#   cualquier otro     falló: se arranca de nuevo en modo seguro (MIST_COMP_SAFE=1:
+#                      sin desenfoque, animaciones ni funciones delicadas del driver)
+#                      y reabre las ventanas que había (MIST_COMP_RESTORE=1).
+#                      A la tercera caída se abandona y se vuelve al gestor de inicio.
+caidas=0
+restaurar=0
+seguro="${MIST_COMP_SAFE:-0}"
+while :; do
+    # En cada arranque: al cerrarse el compositor la consola vuelve a recortar la lista
+    refrescar_resoluciones
+    echo "--- mist-comp arranca $(date '+%F %T') seguro=$seguro" >> "$REGISTRO"
+    MIST_COMP_SAFE=$seguro MIST_COMP_RESTORE=$restaurar "$COMPOSITOR" --tty >> "$REGISTRO" 2>&1
+    codigo=$?
+    echo "--- mist-comp termina con $codigo $(date '+%F %T')" >> "$REGISTRO"
+    case $codigo in
+        0 | 129 | 130 | 143) break ;;
+        75) restaurar=1; sleep 0.5; continue ;;
+    esac
+    restaurar=1
+    caidas=$((caidas + 1))
+    [ "$caidas" -ge 3 ] && break
+    seguro=1
+    sleep 1
+done

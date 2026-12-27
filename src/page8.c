@@ -4,6 +4,7 @@
 #include "config.h"
 #include "variables_utils.h"
 #include "i18n.h"
+#include "process_tree.h"
 #include <glib/gstdio.h>
 #include <vte/vte.h>
 #include <string.h>
@@ -28,6 +29,9 @@ static gboolean page8_navigate_to_completion(Page8Data *data);
 static void on_install_script_finished(VteTerminal *terminal, gint status, gpointer user_data);
 static void page8_update_step_label(Page8Data *data);
 static void page8_stop_bar_animation(Page8Data *data);
+static void page8_update_pause_button(Page8Data *data);
+static void page8_forget_child(Page8Data *data);
+static void on_pause_button_clicked(GtkButton *button, gpointer user_data);
 
 
 Page8Data* page8_new(void)
@@ -80,6 +84,8 @@ void page8_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     data->carousel_info  = GTK_LABEL(OBJ("carousel_info"));
     data->terminal_button = GTK_TOGGLE_BUTTON(OBJ("terminal_button"));
     data->terminal_button_content = ADW_BUTTON_CONTENT(OBJ("terminal_button_content"));
+    data->pause_button = GTK_BUTTON(OBJ("pause_button"));
+    data->pause_button_content = ADW_BUTTON_CONTENT(OBJ("pause_button_content"));
 #undef OBJ
 
     if (!data->main_content || !data->main_stack || !data->terminal_button ||
@@ -98,6 +104,9 @@ void page8_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
 
     g_signal_connect(data->terminal_button, "toggled",
                      G_CALLBACK(on_terminal_button_toggled), data);
+    if (data->pause_button)
+        g_signal_connect(data->pause_button, "clicked",
+                         G_CALLBACK(on_pause_button_clicked), data);
 
     g_object_unref(page_builder);
     page8_update_language();
@@ -462,7 +471,7 @@ static gboolean page8_progress_tick(gpointer user_data)
 
     page8_read_progress(data);
 
-    if (data->step_rows->len == 0)
+    if (data->step_rows->len == 0 && !data->paused)
         gtk_progress_bar_pulse(data->progress_bar);
 
     return G_SOURCE_CONTINUE;
@@ -482,6 +491,160 @@ static void page8_stop_progress_timer(Page8Data *data)
     data->progress_bar_timeout_id = 0;
 }
 
+/* ---- Pausa ---------------------------------------------------------------- */
+
+/* Texto e icono del botón de pausa, y aviso bajo el título, según el estado */
+static void page8_update_pause_button(Page8Data *data)
+{
+    if (data->pause_button_content) {
+        adw_button_content_set_label(data->pause_button_content,
+            data->paused ? i18n_t("Reanudar") : i18n_t("Pausar"));
+        adw_button_content_set_icon_name(data->pause_button_content,
+            data->paused ? "media-playback-start-symbolic" : "media-playback-pause-symbolic");
+    }
+    if (data->pause_button) {
+        gtk_widget_set_sensitive(GTK_WIDGET(data->pause_button),
+                                 data->is_installing && data->child_pid > 0);
+        // «Reanudar» resaltado: es lo que hay que pulsar para seguir
+        if (data->paused)
+            gtk_widget_add_css_class(GTK_WIDGET(data->pause_button), "suggested-action");
+        else
+            gtk_widget_remove_css_class(GTK_WIDGET(data->pause_button), "suggested-action");
+    }
+    if (data->carousel_info)
+        gtk_label_set_text(data->carousel_info, data->paused
+            ? i18n_t("Instalación en pausa. Pulse «Reanudar» para continuar.")
+            : i18n_t("Esto puede demorar varios minutos, dependiendo de su conexión a Internet, por favor, espere..."));
+}
+
+static void page8_stop_resume_timer(Page8Data *data)
+{
+    if (data->resume_timeout_id == 0) return;
+    g_source_remove(data->resume_timeout_id);
+    data->resume_timeout_id = 0;
+}
+
+/*
+ * Reanudar no es instantáneo: «sudo» y «script», al despertar, ven que su
+ * proceso hijo estuvo detenido y se detienen ellos mismos una vez más (hacen
+ * lo que haría una shell con Ctrl+Z). Se repite la orden cada cuarto de
+ * segundo hasta que varias pasadas seguidas no encuentran nada detenido.
+ */
+#define RESUME_INTERVAL_MS   250
+#define RESUME_CLEAN_PASSES  4      // pasadas seguidas sin nada detenido
+#define RESUME_MAX_PASSES    60     // 15 segundos como mucho
+
+static gboolean page8_resume_tick(gpointer user_data)
+{
+    Page8Data *data = page8_get_data();
+    if (!data || data != user_data) return G_SOURCE_REMOVE;
+
+    if (data->child_pid <= 0 || data->paused) {
+        data->resume_timeout_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+
+    if (process_tree_resume(data->child_pid) == 0)
+        data->resume_clean_passes++;
+    else
+        data->resume_clean_passes = 0;
+    data->resume_passes++;
+
+    if (data->resume_clean_passes >= RESUME_CLEAN_PASSES ||
+        data->resume_passes >= RESUME_MAX_PASSES) {
+        data->resume_timeout_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void page8_pause(Page8Data *data)
+{
+    if (data->paused || data->child_pid <= 0) return;
+
+    // Una reanudación a medias volvería a poner en marcha lo que se detenga
+    page8_stop_resume_timer(data);
+
+    GError *error = NULL;
+    if (!process_tree_pause(data->child_pid, &error)) {
+        LOG_ERROR("No se pudo pausar la instalación: %s",
+                  error ? error->message : "error desconocido");
+        g_clear_error(&error);
+        // Que no quede a medias: lo que sí se detuvo, se reanuda
+        data->resume_passes = 0;
+        data->resume_clean_passes = 0;
+        data->resume_timeout_id = g_timeout_add(RESUME_INTERVAL_MS, page8_resume_tick, data);
+        if (data->carousel_info)
+            gtk_label_set_text(data->carousel_info, i18n_t("No se pudo pausar la instalación"));
+        return;
+    }
+
+    data->paused = TRUE;
+    data->paused_at = g_get_monotonic_time();
+    page8_stop_bar_animation(data);     // la barra se queda quieta
+    page8_update_pause_button(data);
+    LOG_INFO("Instalación en pausa");
+}
+
+static void page8_resume(Page8Data *data)
+{
+    if (!data->paused) return;
+
+    data->paused = FALSE;
+    // El tiempo en pausa no cuenta como duración del paso en curso
+    if (data->paused_at > 0 && data->step_started > 0)
+        data->step_started += g_get_monotonic_time() - data->paused_at;
+    data->paused_at = 0;
+
+    if (data->child_pid > 0) {
+        process_tree_resume(data->child_pid);
+        data->resume_passes = 0;
+        data->resume_clean_passes = 0;
+        page8_stop_resume_timer(data);
+        data->resume_timeout_id = g_timeout_add(RESUME_INTERVAL_MS, page8_resume_tick, data);
+    }
+
+    if (data->is_installing)
+        page8_start_bar_animation(data);
+    page8_update_pause_button(data);
+    LOG_INFO("Instalación reanudada");
+}
+
+/*
+ * La instalación terminó o se está cerrando el programa: el proceso deja de
+ * ser nuestro. Si estaba en pausa se reanuda antes, sin esperar a ningún
+ * temporizador: al cerrar la ventana no puede quedar nada detenido para siempre.
+ */
+static void page8_forget_child(Page8Data *data)
+{
+    page8_stop_resume_timer(data);
+
+    if (data->paused && data->child_pid > 0) {
+        guint clean = 0;
+        for (guint pass = 0; pass < RESUME_MAX_PASSES && clean < RESUME_CLEAN_PASSES; pass++) {
+            if (process_tree_resume(data->child_pid) == 0) clean++; else clean = 0;
+            g_usleep(100 * 1000);
+        }
+    }
+
+    data->paused = FALSE;
+    data->paused_at = 0;
+    data->child_pid = 0;
+    page8_update_pause_button(data);
+}
+
+static void on_pause_button_clicked(GtkButton *button, gpointer user_data)
+{
+    (void)button;
+    Page8Data *data = (Page8Data*)user_data;
+    if (!data) return;
+
+    if (data->paused)
+        page8_resume(data);
+    else
+        page8_pause(data);
+}
+
 /* ---- Instalación --------------------------------------------------------- */
 
 void page8_start_installation(Page8Data *data)
@@ -495,8 +658,18 @@ void page8_start_installation(Page8Data *data)
 
     // Archivo donde el script irá anotando su avance
     page8_discard_progress_file(data);
+    //
+    // No puede estar en /tmp. El programa lo crea con el usuario que lo lanza
+    // y el script escribe en él como root (install.sh se relanza con sudo).
+    // En /tmp eso falla con «Permission denied» incluso para root: el kernel
+    // (fs.protected_regular) no deja abrir para escribir, en una carpeta
+    // pública como /tmp, un archivo que es de otro usuario. La carpeta de
+    // ejecución del usuario (/run/user/UID) es solo suya y no tiene esa
+    // restricción; si no existe, GLib da ~/.cache, que tampoco la tiene.
+    const gchar *progress_dir = g_get_user_runtime_dir();
+    g_mkdir_with_parents(progress_dir, 0700);
     data->progress_path = g_strdup_printf("%s/arcris-progress-%d.txt",
-                                          g_get_tmp_dir(), (int)getpid());
+                                          progress_dir, (int)getpid());
     if (!g_file_set_contents(data->progress_path, "", 0, NULL))
         LOG_WARNING("No se pudo crear el archivo de progreso %s", data->progress_path);
 
@@ -512,6 +685,7 @@ void page8_stop_installation(Page8Data *data)
     if (!data) return;
 
     data->is_installing = FALSE;
+    page8_forget_child(data);
     page8_stop_progress_timer(data);
 }
 
@@ -521,7 +695,9 @@ void page8_setup_terminal(Page8Data *data)
 {
     if (!data || !data->vte_terminal) return;
 
-    vte_terminal_set_scrollback_lines(data->vte_terminal, 1000);
+    // Líneas que se pueden volver a ver subiendo: suficientes para repasar
+    // con la instalación en pausa lo que acaba de pasar
+    vte_terminal_set_scrollback_lines(data->vte_terminal, 10000);
     vte_terminal_set_scroll_on_output(data->vte_terminal, TRUE);
     vte_terminal_set_scroll_on_keystroke(data->vte_terminal, TRUE);
     vte_terminal_set_audible_bell(data->vte_terminal, FALSE);
@@ -606,6 +782,12 @@ static void on_install_script_spawned(VteTerminal *terminal, GPid pid,
 
     if (!error) {
         LOG_INFO("Script de instalación lanzado en VTE (pid %d)", (int)pid);
+        // Con el proceso en marcha ya se puede pausar
+        Page8Data *running = page8_get_data();
+        if (running && running == user_data && running->is_installing) {
+            running->child_pid = pid;
+            page8_update_pause_button(running);
+        }
         return;
     }
 
@@ -857,9 +1039,8 @@ void page8_update_language(void)
 
     if (data->install_title)
         gtk_label_set_text(data->install_title, i18n_t("Instalando Arch Linux"));
-    if (data->carousel_info)
-        gtk_label_set_text(data->carousel_info,
-            i18n_t("Esto puede demorar varios minutos, dependiendo de su conexión a Internet, por favor, espere..."));
+    // Botón de pausa y aviso bajo el título (cambia si está en pausa)
+    page8_update_pause_button(data);
 
     // Títulos de los pasos y paso actual
     for (guint i = 0; data->step_rows && i < data->step_rows->len; i++)

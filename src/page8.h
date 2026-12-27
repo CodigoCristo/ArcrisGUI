@@ -21,6 +21,10 @@
  *
  * Si el script no escribe nada (uno que no conozca el protocolo), la barra
  * se queda en modo de actividad y la lista vacía, como antes.
+ *
+ * El botón «Pausar» detiene la instalación (todos los procesos del script)
+ * para poder leer el registro con calma, y «Reanudar» la continúa donde
+ * estaba. Cómo se hace está en process_tree.h.
  */
 
 // Estructura para datos de la página 8
@@ -46,6 +50,8 @@ typedef struct _Page8Data {
     GtkLabel *carousel_info;
     GtkToggleButton *terminal_button;
     AdwButtonContent *terminal_button_content;
+    GtkButton *pause_button;
+    AdwButtonContent *pause_button_content;
 
     // Pasos anunciados por el script
     GPtrArray *step_titles;   // gchar*: títulos en español (clave de traducción)
@@ -71,6 +77,14 @@ typedef struct _Page8Data {
     // Estado de la página
     gboolean is_installing;
     gboolean terminal_visible;
+
+    // Pausa
+    GPid child_pid;             // proceso que lanzó la terminal (0 = ninguno)
+    gboolean paused;
+    gint64 paused_at;           // cuándo se pausó, para no contarlo como avance
+    guint resume_timeout_id;    // repite la reanudación hasta que todo marcha
+    guint resume_passes;
+    guint resume_clean_passes;
 
 } Page8Data;
 

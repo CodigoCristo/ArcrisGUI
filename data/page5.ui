@@ -261,6 +261,7 @@
                   <object class="GtkStringList">
                     <items>
                       <item>HYPRLAND</item>
+                      <item>MIST</item>
                       <item>NIRI</item>
                       <item>SWAY</item>
                       <item>MANGO</item>

@@ -63,10 +63,11 @@ data/bash/
 │                              (el aspecto de Limine y de rEFInd lo pone cada uno en su script)
 ├── drivers/                   video.sh, audio.sh, wifi.sh, bluetooth.sh
 ├── escritorios/               comun.sh + un archivo por escritorio (13)
-│   └── wm/                    comun.sh + un archivo por gestor de ventanas (12)
+│   └── wm/                    comun.sh + un archivo por gestor de ventanas (13)
 ├── config/                    Lo que se copia al sistema instalado:
 │                              btrfs/ i3/ mango/ rofi/ xmonad/ kitty/ clear-arch
 │                              grub/ limine/ refind/ (aspecto del menú de arranque)
+│                              lightdm/ (tema de la pantalla de inicio de sesión)
 │                              plymouth/ (animaciones)
 └── obsoleto/                  Instalador anterior completo y la simulación
 ```
@@ -115,9 +116,9 @@ Recogido del código C (todas las llamadas que escriben variables) y de dos
 | `USER`, `PASSWORD_USER`, `PASSWORD_ROOT`, `HOSTNAME` | texto | al pasar por la página de usuario |
 | `INSTALLATION_TYPE` | `TERMINAL` \| `DESKTOP` \| `WINDOW_MANAGER` | siempre |
 | `DESKTOP_ENVIRONMENT` | `GNOME` `KDE` `XFCE4` `BUDGIE` `CINNAMON` `LXDE` `LXQT` `COSMIC` `MATE` `CUTEFISH` `UKUI` `PANTHEON` `ENLIGHTENMENT` | al elegir escritorio |
-| `WINDOW_MANAGER` | `HYPRLAND` `NIRI` `SWAY` `MANGO` `DWL` `DWM` `I3WM` `BSPWM` `QTITLE` `AWESOME` `XMONAD` `OPENBOX` | al elegir gestor de ventanas |
+| `WINDOW_MANAGER` | `HYPRLAND` `MIST` `NIRI` `SWAY` `MANGO` `DWL` `DWM` `I3WM` `BSPWM` `QTITLE` `AWESOME` `XMONAD` `OPENBOX` | al elegir gestor de ventanas |
 | `SELECTED_KERNEL` | `linux` `linux-hardened` `linux-lts` `linux-rt-lts` `linux-zen` | siempre |
-| `DRIVER_VIDEO` | `Open Source` `nvidia-open` `nvidia-open-lts` `nvidia-open-dkms` `nvidia-580xx-dkms` `nvidia-470xx-dkms` `nvidia-390xx-dkms` `nvidia-340xx-dkms` `mesa-amber` `Máquina Virtual` | siempre |
+| `DRIVER_VIDEO` | `Open Source` `nvidia-open` `nvidia-open-lts` `nvidia-open-dkms` `nvidia-580xx-dkms` `nvidia-470xx-dkms` `nvidia-390xx-dkms` `mesa-amber` `Máquina Virtual` | siempre |
 | `DRIVER_AUDIO` | `Alsa Audio` `pipewire` `pulseaudio` `Jack2` | siempre |
 | `DRIVER_WIFI` | `Ninguno` `Open Source` `broadcom-wl` `Realtek` | siempre |
 | `DRIVER_BLUETOOTH` | `Ninguno` `bluetoothctl (terminal)` `blueman (Graphical)` | siempre |
@@ -353,6 +354,155 @@ En instalación solo terminal solo se admiten `ly` y `lemurs`.
 El fondo se toma del LiveCD de Arcris (`/home/arcris/.config/xfce4/backgroundarch.jpg`) y,
 si no existe (LiveCD oficial de Arch), del propio programa: `data/img/backgroundarch.jpg`,
 que es la misma imagen. Antes, desde el LiveCD oficial no se copiaba ningún fondo.
+
+### Lemurs con los colores de Arcris (`configurar_lemurs_tema`, `escritorios/comun.sh`)
+
+Decidido el 25 de diciembre de 2026. Cuando se elige **Lemurs en Extras**, se instala con
+el gris de `backgroundarch.jpg` de fondo y el azul de Arch de realce.
+
+- Lemurs (0.4, repositorios oficiales) dibuja en la consola de texto y solo deja cambiar
+  colores y textos: **ni imagen de fondo ni dibujos** (no tiene nada como los `.dur` de Ly).
+- El tema es `config/lemurs/arcris/`: `ajustes.conf` (los valores de
+  `/etc/lemurs/config.toml` que cambia, cada uno con su sección), `colores.sh` y
+  `10-arcris-colores.conf`.
+- Lemurs exige que `config.toml` tenga todas sus opciones, así que no se sustituye: el
+  script cambia esos valores en el que trae el paquete, cada uno dentro de su sección (el
+  archivo repite nombres de clave en varias). Si alguno no está donde se espera, no toca
+  nada. Guarda el original en `config.toml.antes-de-arcris`.
+- Colores exactos: los dos propios del tema no están entre los 16 de la consola.
+  `colores.sh` los pone en las casillas 0 y 14, solo en la consola de Lemurs (tty2). Lo
+  ejecuta un añadido al servicio (`/etc/systemd/system/lemurs.service.d/`), que arranca
+  Lemurs igualmente si el guion falta. Sin él, el tema se ve con negro y cian.
+- Esos dos colores siguen puestos en tty2 hasta reiniciar (Lemurs no tiene dónde
+  quitarlos al iniciar sesión): una sesión de consola abierta desde Lemurs vería el negro
+  gris muy oscuro y el cian claro azul. Se quita con `printf '\033]R'`.
+- El escritorio seleccionado va sin subrayar: la consola de Linux no subraya, pinta la
+  letra de otro color.
+
+### Ly con el dibujo de backgroundarch.jpg (`configurar_ly_tema`, `escritorios/comun.sh`)
+
+Decidido el 25 de diciembre de 2026. Cuando se elige **Ly en Extras**, se instala con el
+dibujo de `backgroundarch.jpg` en la esquina de abajo a la derecha de la pantalla, fuera de
+su cuadro, y con los colores exactos de la imagen.
+
+- Ly (1.4, repositorios oficiales) dibuja en la consola de texto: **no puede poner una
+  imagen**. Sí admite un dibujo hecho con caracteres de colores (archivo `.dur`). El tema,
+  `config/ly/arcris/`, lo genera `tools/ly-tema/generar.py` a partir de la imagen: cada
+  celda de la consola hace de dos píxeles con los caracteres de medio bloque (▀ ▄ █), que
+  la letra de consola del instalador (`lat9w-16`) tiene.
+- Colores: la consola de Linux tiene 16, pero deja cambiar cuáles son. `inicio.sh` (lo
+  ejecuta Ly al arrancar y al cerrar una sesión) pone el gris de la imagen como fondo y los
+  cinco colores del dibujo; `entrar.sh` (al iniciar sesión) devuelve la consola a los
+  suyos.
+- Cinco tamaños de dibujo, de 124 a 48 columnas (`fondo-<ancho>.dur`). El script elige
+  según la pantalla del equipo (`pantalla_tamano`, que pasa a `lib/comun.sh`;
+  `arranque_pantalla` la llama): el mayor que no pase del 27 % del ancho de la consola (o
+  el menor de todos), siempre que no toque el cuadro de Ly, que está en el centro. Lo
+  copia como `/etc/ly/arcris/fondo.dur`. En 1920x1080 es el de 64 columnas; en 1366x768 y
+  1024x768, el de 48. Si ninguno cabe (800x600) o no se sabe el tamaño, pone los colores
+  sin dibujo.
+- En los tamaños pequeños los marcianos no caben con su dibujo de 11x8 y van en una versión
+  reducida de 7x5.
+- Cambia en `/etc/ly/config.ini` solo las líneas de `ajustes.conf` y guarda el original
+  en `config.ini.antes-de-arcris`.
+- **Cuidado con dos cosas** (están comprobadas en el script antes de activar nada, y ante
+  cualquier fallo se devuelve `config.ini` a como estaba): si Ly no puede leer el dibujo
+  que tiene configurado, no arranca; y cada sesión se lanza a través de `entrar.sh`.
+- Los gestores de ventanas, que traen Ly de serie con el gestor de inicio en
+  «Automático», siguen con el aspecto de serie de Ly.
+
+### Atrium con un tema oscuro (`configurar_atrium_tema`, `escritorios/comun.sh`)
+
+Decidido el 25 de diciembre de 2026. Cuando se elige **Atrium en Extras**, se instala con
+un tema oscuro propio y `backgroundarch.jpg` de fondo.
+
+- En Atrium (https://github.com/kavau/atrium, AUR, versión 0.4.0) un tema es un archivo
+  CSS, y el tema y el fondo se eligen con dos líneas de `/etc/atrium-greeter.conf`
+  (`theme` y `background-image`).
+- El tema es `config/atrium/arcris-oscuro.css`, escrito para Arcris a partir de la forma
+  del tema «ghibli» que trae Atrium (tarjeta de esquinas muy redondas, usuarios con borde),
+  en oscuro y con el azul de Arch. Licencia GPL-2.0-or-later, la de Atrium.
+- El dibujo de `backgroundarch.jpg` está en el centro, justo donde Atrium pone la tarjeta.
+  El tema amplía la imagen y la corre a la izquierda para que el dibujo quede al lado de
+  la tarjeta; lo que la imagen deja sin cubrir se rellena con su mismo gris (`#21221d`).
+  Quien ponga otra imagen de fondo debe borrar del tema las líneas `background-size` y
+  `background-position` (está explicado dentro del archivo).
+- El script copia el tema a `/usr/local/share/atrium/themes/` (fuera de la carpeta del
+  paquete), el fondo a `/usr/share/backgrounds/` y añade las dos líneas al final de
+  `/etc/atrium-greeter.conf`, quitando antes las que hubiera activas. El resto del archivo
+  no se toca.
+- **Reserva.** Si falta el tema o el archivo de configuración, se avisa y Atrium queda con
+  su aspecto de serie. Si falta la imagen, se pone el tema sin fondo (mismo gris liso).
+
+### SDDM con el tema Silent (`configurar_sddm_silent`, `escritorios/comun.sh`)
+
+Decidido el 25 de diciembre de 2026. Cuando se elige **SDDM en Extras**, se instala con el
+tema «Silent» (https://github.com/uiriansan/SilentSDDM, GPL-3.0) y su preajuste «nord», con
+el logo de Arch Linux como icono de usuario.
+
+- El tema viene con el instalador en `config/sddm/silent/` (1 MB): no se descarga nada al
+  instalar. Lo prepara `tools/sddm-tema/generar.py` a partir de la versión 1.5.1 que
+  publica su autor (comprueba su suma; el sha256 es el del paquete de AUR
+  `sddm-silent-theme`). Solo lleva lo que usa «nord»: no van los otros preajustes ni sus
+  fondos y vídeos (15 MB). El código del tema está sin modificar.
+- Icono de usuario: el logo de Arch va en `faces/.face.icon` dentro del tema, que es donde
+  SDDM busca la foto por defecto de un tema. Quien tenga foto propia (`~/.face.icon` o la
+  de su cuenta en `/var/lib/AccountsService/icons`) ve la suya.
+- El script instala lo que el tema necesita para cargar (`qt6-svg`, `qt6-virtualkeyboard`,
+  `qt6-multimedia-ffmpeg`, `qt6-imageformats`), copia la carpeta a
+  `/usr/share/sddm/themes/silent`, su letra (Red Hat Display) a
+  `/usr/share/fonts/sddm-silent` y lo activa con un archivo propio,
+  `/etc/sddm.conf.d/10-arcris-tema.conf` (tema y teclado en pantalla). No toca ningún
+  archivo de configuración existente; para volver al tema de serie basta con borrarlo.
+- **Reserva.** Si falta la carpeta del tema o no se puede instalar algo que necesita, se
+  avisa y SDDM queda con su tema de serie, que funciona igual.
+- Los escritorios que traen SDDM de serie (KDE, LXQt, Cutefish), con el gestor de inicio
+  en «Automático», siguen con el tema que ya ponían. Si en KDE se cambia después el tema
+  desde sus ajustes, manda lo que se elija ahí (`kde_settings.conf` se lee después).
+
+### LightDM con el tema reactive (`configurar_lightdm_reactive`, `escritorios/comun.sh`)
+
+Decidido el 24 de diciembre de 2026. Cuando se elige **LightDM en Extras**, se instala con
+el greeter web `lightdm-webkit2-greeter` (repositorios oficiales) y el tema «reactive»
+(https://github.com/gitneeraj/lightdm-webkit2-theme-reactive), en lugar de slick-greeter.
+
+- El tema viene con el instalador en `config/lightdm/reactive/`: no se descarga ni se
+  compila nada al instalar. Lo prepara `tools/lightdm-tema/generar.py` a partir de la
+  versión 0.4.9 que publica su autor (comprueba su suma, la misma del paquete de AUR).
+- Cambios sobre el tema original (decididos el 25 de diciembre de 2026):
+  - Fondo y posición del cuadro de inicio: los del tema, sin tocar (el muro animado, cuadro
+    en el centro). Ya no se usa `backgroundarch.jpg` como fondo del tema.
+  - Siempre en modo oscuro: viene activado y el botón «Dark / Light» no se muestra.
+  - Icono de usuario: el logo de Arch Linux en lugar de la silueta. Quien tenga foto propia
+    en su cuenta ve la suya.
+  - Los escritorios para elegir salen en una lista vertical con su nombre, sin iconos.
+  - Hora y fecha en el centro de la barra de arriba: primero la hora, en formato de 12
+    horas y sin segundos, y después la fecha («1 : 05 P.M.   25 Dec 2026»). De paso se
+    arreglan dos fallos del reloj original:
+    mostraba la fecha de UTC y no la del equipo (en América, de noche, salía la del día
+    siguiente) y los minutos iban sin el cero.
+  - **Arreglo de un fallo del tema original.** Tal como se publica, al pulsar el escritorio,
+    el engranaje o el botón de apagado la pantalla queda en negro con el WebKit actual
+    (webkit2gtk-4.1 2.54), sin forma de volver: el tema cambia la dirección de la página
+    para pasar de una pantalla a otra. Ahora lleva la cuenta en memoria y no la cambia.
+- El script instala el greeter, copia la carpeta a `/usr/share/lightdm-webkit/themes/reactive`,
+  pone `webkit_theme = reactive` en `lightdm-webkit2-greeter.conf`, deja `backgroundarch.jpg`
+  en `/usr/share/backgrounds` (solo como fondo que se puede elegir desde los ajustes del
+  tema; si falta no pasa nada) y, lo último, pone `greeter-session=lightdm-webkit2-greeter`
+  en `lightdm.conf`.
+- **Reserva.** Si falta la carpeta del tema o el greeter no se puede instalar, se avisa y
+  LightDM queda con slick-greeter como antes (`configurar_lightdm_slick`): nunca se queda
+  sin pantalla de inicio.
+- Los escritorios que traen LightDM de serie (XFCE, Cinnamon, MATE, Budgie, UKUI), con el
+  gestor de inicio en «Automático», siguen con slick-greeter.
+- Licencia del tema: MIT según la declara su autor en el paquete de AUR; el repositorio no
+  trae archivo de licencia. Está anotado en `config/lightdm/reactive/ORIGEN.txt`.
+- El greeter solo deja cargar archivos que estén realmente dentro de su carpeta de temas o
+  de la de fondos (resuelve los enlaces).
+
+Prueba: `tests/lightdm/probar.sh` (simulación) y `tests/lightdm/probar.sh --greeter`, que
+arranca el greeter real con LightDM en modo de prueba dentro de una pantalla virtual y un
+entorno aislado, sin instalar nada (necesita `RAIZ_LIGHTDM`, una raíz temporal con los paquetes).
 
 ### yay
 

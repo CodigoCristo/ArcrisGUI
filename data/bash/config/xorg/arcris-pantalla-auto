@@ -1,0 +1,115 @@
+#!/bin/sh
+# ══════════════════════════════════════════════════════════════════════════════
+#  arcris-pantalla-auto — la pantalla se ajusta sola a la ventana de la máquina
+#  virtual (y un monitor que se enchufa después se enciende solo)
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# EL PROBLEMA
+#   En VirtualBox (tarjeta VMSVGA), VMware y QEMU, cuando cambias el tamaño de
+#   la ventana de la máquina virtual pasa esto dentro del sistema invitado:
+#
+#     1. El programa del hipervisor (en VirtualBox, VBoxDRMClient, que arranca
+#        vboxservice.service) le dice al kernel: «la pantalla ahora mide tanto».
+#     2. El kernel cambia la resolución RECOMENDADA de la pantalla y avisa con
+#        un evento «change» del subsistema drm.
+#     3. Alguien tiene que APLICAR esa resolución recomendada.
+#
+#   En GNOME o KDE el paso 3 lo hace el propio escritorio. Un gestor de
+#   ventanas de X.org (dwm, i3, openbox…) no lo hace: la resolución nueva
+#   aparece en la lista de «xrandr» marcada con un «+», pero la pantalla se
+#   queda como estaba y el hipervisor estira la imagen (se ve borrosa).
+#
+# LA SOLUCIÓN
+#   Este programa hace el paso 3: escucha los eventos del kernel y, cuando la
+#   resolución recomendada de una pantalla cambia, la aplica con xrandr.
+#
+#   Solo actúa cuando la recomendada CAMBIA. En un equipo real no cambia nunca,
+#   así que si eliges otra resolución a mano (con ARandR) se respeta.
+#
+# LA RESOLUCIÓN DE PARTIDA
+#   Una máquina virtual arranca con la resolución que le dé el hipervisor, que
+#   suele ser pequeña (800x600, 1024x768). Con «--inicio» este programa pone
+#   1920x1080 si es una máquina virtual y esa resolución existe; después, en
+#   cuanto el hipervisor avise del tamaño real de su ventana, se aplica ese.
+#   En un equipo real no hace nada: el monitor ya está en su resolución.
+#
+# QUIÉN LO LANZA
+#   El arranque del gestor de ventanas. En la plantilla de DWM:
+#     ~/.config/dwm/screen.sh      con «--inicio»: fija la resolución de partida
+#     ~/.config/dwm/autostart.sh   sin argumentos: se queda vigilando
+#
+# Lo instala el instalador Arcris en /usr/local/bin (escritorios/wm/comun.sh).
+#
+# PARA PROBARLO A MANO
+#   xrandr                                        # la recomendada lleva un «+»
+#   udevadm monitor --kernel --subsystem-match=drm    # los eventos del paso 2
+
+# «salida resolución» de cada pantalla conectada que tenga una recomendada.
+# Ejemplo de lo que imprime:   Virtual-1 1920x1080
+#
+# En la salida de xrandr, las líneas que no empiezan por espacio son las
+# pantallas («Virtual-1 connected…») y las que empiezan por espacio, sus
+# resoluciones; la recomendada lleva un «+» detrás de la frecuencia.
+recomendadas() {
+    LC_ALL=C xrandr --query 2>/dev/null | awk '
+        /^[^ ]/                 { salida = ($2 == "connected") ? $1 : "" }
+        /^ / && salida && /\+/  { print salida, $1; salida = "" }'
+}
+
+# Donde «--inicio» deja anotadas las resoluciones recomendadas que vio, para
+# que el vigilante sepa después si alguna ha cambiado desde entonces.
+ESTADO="${XDG_RUNTIME_DIR:-/tmp}/arcris-pantalla-$(id -u)"
+
+# ── --inicio: resolución de partida ───────────────────────────────────────────
+if [ "${1:-}" = "--inicio" ]; then
+    recomendadas > "$ESTADO" 2>/dev/null
+
+    # systemd-detect-virt -q: sale con 0 dentro de una máquina virtual
+    if systemd-detect-virt -q 2>/dev/null; then
+        LC_ALL=C xrandr --query 2>/dev/null | awk '
+            /^[^ ]/ { salida = ($2 == "connected") ? $1 : "" }
+            /^ / && salida && $1 == "1920x1080" { print salida; salida = "" }' |
+        while read -r salida; do
+            xrandr --output "$salida" --mode 1920x1080
+        done
+    fi
+    exit 0
+fi
+
+# ── Sin argumentos: vigilar ───────────────────────────────────────────────────
+# Aplica la resolución recomendada de las pantallas en las que ha cambiado
+# desde la última vez. «anterior» guarda lo que había entonces: lo que anotó
+# «--inicio», de modo que la resolución de partida se respeta hasta que el
+# hipervisor (o un monitor recién enchufado) diga otra cosa.
+anterior="$(cat "$ESTADO" 2>/dev/null)"
+aplicar() {
+    # Si xrandr ya no responde es que la sesión gráfica se cerró: terminar
+    xrandr --query >/dev/null 2>&1 || exit 0
+
+    actual="$(recomendadas)"
+    [ "$actual" = "$anterior" ] && return 0
+
+    printf '%s\n' "$actual" | while read -r salida modo; do
+        [ -n "$salida" ] || continue
+        # ¿Esta pantalla ya tenía esta misma recomendada? Entonces no se toca
+        if printf '%s\n' "$anterior" | grep -qxF "$salida $modo"; then
+            continue
+        fi
+        # --auto: enciende la pantalla si estaba apagada y pone la recomendada
+        xrandr --output "$salida" --auto
+    done
+    anterior="$actual"
+}
+
+# Al empezar: por si la recomendada cambió entre «--inicio» y este momento
+aplicar
+
+# Después, a esperar eventos. Cada línea de «udevadm monitor» es así:
+#   KERNEL[52.31] change   /devices/pci0000:00/0000:00:02.0/drm/card0 (drm)
+# El segundo campo es el tipo de evento; interesa «change».
+udevadm monitor --kernel --subsystem-match=drm 2>/dev/null |
+while read -r _ evento _; do
+    [ "$evento" = change ] || continue
+    sleep 0.3       # el servidor gráfico necesita un momento para enterarse
+    aplicar
+done

@@ -113,3 +113,23 @@ copiar_fondo() {
 propietario_usuario() {
     en_chroot "chown -R $USER:$USER /home/$USER/$1"
 }
+
+# Resolución de la pantalla en píxeles. Imprime "ancho alto" (la mayor, si hay
+# varias). Si no se puede saber no imprime nada y devuelve 1.
+# La usan los temas que dependen del tamaño: el menú de arranque y Ly.
+pantalla_tamano() {
+    local archivo tam ancho alto mejor_ancho=0 mejor_alto=0
+
+    for archivo in /sys/class/graphics/fb*/virtual_size; do
+        [ -r "$archivo" ] || continue
+        tam=$(cat "$archivo" 2>/dev/null) || continue
+        ancho="${tam%,*}"
+        alto="${tam#*,}"
+        if [[ "$ancho" =~ ^[0-9]+$ && "$alto" =~ ^[0-9]+$ ]] && [ "$alto" -gt "$mejor_alto" ]; then
+            mejor_ancho="$ancho"
+            mejor_alto="$alto"
+        fi
+    done
+
+    [ "$mejor_alto" -gt 0 ] && echo "$mejor_ancho $mejor_alto"
+}
