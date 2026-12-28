@@ -62,7 +62,7 @@ data/bash/
 │                              grub-aspecto.sh (tema, entradas e iconos del menú de GRUB)
 │                              (el aspecto de Limine y de rEFInd lo pone cada uno en su script)
 ├── drivers/                   video.sh, audio.sh, wifi.sh, bluetooth.sh
-├── escritorios/               comun.sh + un archivo por escritorio (13)
+├── escritorios/               comun.sh + un archivo por escritorio (13) + kde-tokamak.sh
 │   └── wm/                    comun.sh + un archivo por gestor de ventanas (13)
 ├── config/                    Lo que se copia al sistema instalado:
 │                              btrfs/ i3/ mango/ rofi/ xmonad/ kitty/ clear-arch
