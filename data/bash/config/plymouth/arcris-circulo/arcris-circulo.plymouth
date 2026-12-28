@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Arcris Círculo
+Description=Logo de Arch y círculo de carga, los dos en blanco.
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/arcris-circulo
+ScriptFile=/usr/share/plymouth/themes/arcris-circulo/arcris-circulo.script

@@ -1,0 +1,82 @@
+/* Arcris oscuro: tema para el greeter de Atrium (https://github.com/kavau/atrium).
+ *
+ * Sigue la forma del tema «ghibli» que trae Atrium (tarjeta translúcida de
+ * esquinas muy redondas, usuarios con borde en lugar de botón relleno), pero en
+ * oscuro y con el azul de Arch, pensado para el fondo backgroundarch.jpg.
+ *
+ * El fondo no se pone aquí: va en /etc/atrium-greeter.conf (background-image).
+ * Lo instala escritorios/comun.sh (configurar_atrium_tema).
+ *
+ * Licencia: GPL-2.0-or-later, la de Atrium, de cuyo tema «ghibli» parte.
+ */
+
+@define-color atrium-bg           rgba(13, 14, 12, 0.72);    /* casi negro: campo de la contraseña */
+@define-color atrium-card         rgba(24, 25, 22, 0.96);    /* gris muy oscuro, del tono del fondo */
+@define-color atrium-text         #e8eaed;                   /* blanco suave */
+@define-color atrium-border       rgba(255, 255, 255, 0.16); /* línea clara tenue */
+@define-color atrium-accent       #1793d1;                   /* azul de Arch */
+@define-color atrium-accent-hover #45aee3;                   /* azul más claro */
+@define-color atrium-accent-fg    #0b1014;                   /* texto oscuro sobre el azul */
+@define-color atrium-subtle       #9aa1a9;                   /* gris para el texto de ayuda */
+@define-color atrium-error        #ff7b72;                   /* rojo suave */
+@define-color atrium-dropdown     rgba(255, 255, 255, 0.08); /* desplegable de sesiones */
+
+/* El fondo. backgroundarch.jpg tiene el dibujo en el centro, justo donde va la
+ * tarjeta, sobre un gris liso (#21221d). Aquí la imagen se amplía un poco y se
+ * corre a la izquierda, con lo que el dibujo queda al lado de la tarjeta, entre
+ * el 2 % y el 34 % del ancho de la pantalla, sea cual sea su tamaño. La franja
+ * de la derecha que la imagen deja sin cubrir se rellena con ese mismo gris,
+ * así que no se nota el borde.
+ *
+ * Para usar otra imagen de fondo (background-image en /etc/atrium-greeter.conf)
+ * borra las dos líneas background-size y background-position: sin ellas la
+ * imagen se ajusta a toda la pantalla, que es lo que hace Atrium de serie. */
+window {
+  background-color: #21221d;
+  background-size: 135% auto;
+  background-position: 146% 50%;
+}
+
+.card {
+  border-radius: 32px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55),
+              inset 0 0 0 1px rgba(255, 255, 255, 0.10);
+}
+
+.password-field {
+  border-radius: 16px;
+}
+
+.password-field > text {
+  border-radius: 16px;
+}
+
+.user-button {
+  background-color: transparent;
+  color: @atrium-text;
+  border: 2px solid @atrium-border;
+  border-radius: 16px;
+}
+
+.user-button:hover {
+  background-color: rgba(23, 147, 209, 0.22);
+  border-color: @atrium-accent;
+}
+
+button.suggested-action {
+  border-radius: 16px;
+}
+
+.back-button {
+  border-radius: 16px;
+}
+
+/* El desplegable de sesiones: texto claro (el tema base lo pone oscuro) */
+dropdown.session-dropdown > button {
+  color: @atrium-text;
+  border-radius: 12px;
+}
+
+dropdown.session-dropdown > button:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}

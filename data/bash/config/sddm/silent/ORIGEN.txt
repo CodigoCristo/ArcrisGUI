@@ -1,0 +1,22 @@
+Tema «Silent» para SDDM, versión 1.5.1, con su preajuste «nord»
+Autor: uiriansan — https://github.com/uiriansan/SilentSDDM
+Archivo publicado: https://github.com/uiriansan/SilentSDDM/archive/refs/tags/v1.5.1.tar.gz
+sha512: 1dc7bc6f0621f8a637c7bdc8d96cc913fd526bb831bade219bb2628a7024d5b0c3d84ba5065504f8de5a6f54a688a11bcafd08f84c79c8bb463e84883af955dd
+sha256: 064946d9ea9419db8c984fc250a13ea006212529911f9e8359f8a99867a3eddd (el mismo del paquete de AUR «sddm-silent-theme»)
+
+Licencia: GPL-3.0 (archivo LICENSE).
+La letra (fonts/redhat/) es Red Hat Display, con licencia SIL Open Font License
+1.1 (fonts/OFL.txt).
+
+Cambios hechos por Arcris (tools/sddm-tema/generar.py), diciembre de 2026:
+  - metadata.desktop: el preajuste activo es configs/nord.conf; se quitan
+    las líneas de los otros preajustes y la de la captura de muestra.
+  - faces/.face.icon: añadido. Es el logo de Arch Linux, que SDDM muestra a
+    quien no tiene foto propia. «Arch Linux» y su logo son marcas del proyecto
+    Arch Linux.
+  - backgrounds/default.jpg: sustituido por una imagen mínima del color de
+    fondo de «nord» (el preajuste pinta ese color liso; no usa imagen).
+  - No se incluyen: los otros preajustes (configs/), sus fondos (backgrounds/),
+    la documentación (docs/), las letras que «nord» no usa, ni los
+    programas del tema (install.sh, test.sh, change_avatar.sh, archivos de Nix).
+  - El código del tema (Main.qml y components/) está sin modificar.

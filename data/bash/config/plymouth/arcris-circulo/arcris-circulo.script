@@ -1,0 +1,169 @@
+# Arcris — tema de Plymouth «arcris-circulo»
+# Logo de Arch y círculo de carga, los dos en blanco.
+#
+# Generado por tools/plymouth-temas/generar.py: los cambios hechos aquí a mano
+# se pierden al volver a generarlo.
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+pantalla_x = Window.GetX();
+pantalla_y = Window.GetY();
+pantalla_ancho = Window.GetWidth();
+pantalla_alto = Window.GetHeight();
+
+# ------------------------------------------------------------------ Logo
+# Ocupa una parte fija del ancho de la pantalla (nunca más que su tamaño real),
+# así se ve igual de proporcionado en una pantalla pequeña que en una grande.
+logo_original = Image("logo.png");
+logo_ancho = pantalla_ancho * 0.1;
+if (logo_ancho > logo_original.GetWidth())
+  logo_ancho = logo_original.GetWidth();
+logo_alto = logo_ancho * logo_original.GetHeight() / logo_original.GetWidth();
+logo_image = logo_original.Scale(logo_ancho, logo_alto);
+logo_sprite = Sprite(logo_image);
+logo_x = pantalla_x + pantalla_ancho / 2 - logo_ancho / 2;
+logo_y = pantalla_y + pantalla_alto * 0.42 - logo_alto / 2;
+logo_sprite.SetPosition(logo_x, logo_y, 1);
+
+# ------------------------------------------------------------------ Indicador de carga
+# 36 fotogramas que se van turnando. Su alto es una parte del alto de la pantalla.
+fotogramas = 36;
+carga_alto = Math.Int(pantalla_alto * 0.07);
+if (carga_alto < 24)
+  carga_alto = 24;
+carga_ancho = Math.Int(carga_alto * 1);
+for (i = 0; i < fotogramas; i++)
+  {
+    carga_original = Image("spin-" + i + ".png");
+    carga_frames[i] = carga_original.Scale(carga_ancho, carga_alto);
+  }
+carga_sprite = Sprite(carga_frames[0]);
+carga_x = pantalla_x + pantalla_ancho / 2 - carga_ancho / 2;
+carga_y = logo_y + logo_alto + pantalla_alto * 0.07;
+carga_sprite.SetPosition(carga_x, carga_y, 1);
+carga_paso = 0;
+carga_indice = 0;
+estado = "normal";
+
+fun al_refrescar ()
+  {
+    carga_paso++;
+    if (carga_paso % 2 == 0)
+      {
+        carga_indice = (carga_indice + 1) % fotogramas;
+        carga_sprite.SetImage(carga_frames[carga_indice]);
+      }
+  }
+Plymouth.SetRefreshFunction(al_refrescar);
+
+# ------------------------------------------------------------------ Clave de cifrado
+# Con el disco cifrado, la clave se pide aquí mismo: una caja con un candado y
+# un punto por cada tecla pulsada. Mientras tanto el indicador de carga se oculta.
+fun clave_preparar ()
+  {
+    local.box;
+    local.lock;
+    local.entry;
+
+    box.image = Image("box.png");
+    lock.image = Image("lock.png");
+    entry.image = Image("entry.png");
+
+    box.sprite = Sprite(box.image);
+    box.x = pantalla_x + pantalla_ancho / 2 - box.image.GetWidth() / 2;
+    box.y = carga_y;
+    box.z = 10000;
+    box.sprite.SetPosition(box.x, box.y, box.z);
+
+    lock.sprite = Sprite(lock.image);
+    lock.x = box.x + box.image.GetWidth() / 2 - (lock.image.GetWidth() + 12 + entry.image.GetWidth()) / 2;
+    lock.y = box.y + box.image.GetHeight() / 2 - lock.image.GetHeight() / 2;
+    lock.z = box.z + 1;
+    lock.sprite.SetPosition(lock.x, lock.y, lock.z);
+
+    entry.sprite = Sprite(entry.image);
+    entry.x = lock.x + lock.image.GetWidth() + 12;
+    entry.y = box.y + box.image.GetHeight() / 2 - entry.image.GetHeight() / 2;
+    entry.z = box.z + 1;
+    entry.sprite.SetPosition(entry.x, entry.y, entry.z);
+
+    global.clave.box = box;
+    global.clave.lock = lock;
+    global.clave.entry = entry;
+    global.clave.bullet_image = Image("bullet.png");
+    clave_opacidad(1);
+  }
+
+fun clave_opacidad (opacidad)
+  {
+    clave.box.sprite.SetOpacity(opacidad);
+    clave.lock.sprite.SetOpacity(opacidad);
+    clave.entry.sprite.SetOpacity(opacidad);
+    for (index = 0; clave.bullet[index]; index++)
+      {
+        clave.bullet[index].sprite.SetOpacity(opacidad);
+      }
+  }
+
+fun al_volver_a_normal ()
+  {
+    global.estado = "normal";
+    if (global.clave)
+      clave_opacidad(0);
+    carga_sprite.SetOpacity(1);
+  }
+
+fun al_pedir_clave (prompt, bullets)
+  {
+    global.estado = "clave";
+    carga_sprite.SetOpacity(0);
+    if (!global.clave)
+      clave_preparar();
+    else
+      clave_opacidad(1);
+
+    # Los puntos que caben en el campo; si la clave es más larga no se dibujan más
+    maximo = Math.Int((clave.entry.image.GetWidth() - 20) / clave.bullet_image.GetWidth());
+    if (bullets > maximo)
+      bullets = maximo;
+
+    for (index = 0; clave.bullet[index] || index < bullets; index++)
+      {
+        if (!clave.bullet[index])
+          {
+            clave.bullet[index].sprite = Sprite(clave.bullet_image);
+            clave.bullet[index].x = clave.entry.x + 10 + index * clave.bullet_image.GetWidth();
+            clave.bullet[index].y = clave.entry.y + clave.entry.image.GetHeight() / 2 - clave.bullet_image.GetHeight() / 2;
+            clave.bullet[index].z = clave.entry.z + 1;
+            clave.bullet[index].sprite.SetPosition(clave.bullet[index].x, clave.bullet[index].y, clave.bullet[index].z);
+          }
+        if (index < bullets)
+          clave.bullet[index].sprite.SetOpacity(1);
+        else
+          clave.bullet[index].sprite.SetOpacity(0);
+      }
+  }
+
+Plymouth.SetDisplayNormalFunction(al_volver_a_normal);
+Plymouth.SetDisplayPasswordFunction(al_pedir_clave);
+
+# ------------------------------------------------------------------ Mensajes del sistema
+# Por ejemplo, el aviso de que se está revisando el disco.
+mensaje_sprite = Sprite();
+
+fun al_mensaje (texto)
+  {
+    mensaje_image = Image.Text(texto, 0.8, 0.8, 0.8);
+    mensaje_sprite.SetImage(mensaje_image);
+    mensaje_sprite.SetPosition(pantalla_x + pantalla_ancho / 2 - mensaje_image.GetWidth() / 2,
+                               pantalla_y + pantalla_alto * 0.90, 10000);
+  }
+Plymouth.SetMessageFunction(al_mensaje);
+
+# ------------------------------------------------------------------ Salida
+fun al_salir ()
+  {
+    carga_sprite.SetOpacity(0);
+  }
+Plymouth.SetQuitFunction(al_salir);

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Arcris Puntos
+Description=Logo de Arch con su nombre y tres puntos que laten por turnos.
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/arcris-puntos
+ScriptFile=/usr/share/plymouth/themes/arcris-puntos/arcris-puntos.script

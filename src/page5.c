@@ -29,6 +29,7 @@ static const char* DE_NAMES[] = {
 // Nombres de los gestores de ventanas
 static const char* WM_NAMES[] = {
     "HYPRLAND",
+    "MIST",
     "NIRI",
     "SWAY",
     "MANGO",
@@ -62,6 +63,7 @@ static const char* DE_IMAGE_RESOURCES[] = {
 // Recursos de imágenes para WM
 static const char* WM_IMAGE_RESOURCES[] = {
     "/org/gtk/arcris/HYPRLAND.png",
+    "/org/gtk/arcris/MIST.png",
     "/org/gtk/arcris/NIRI.png",
     "/org/gtk/arcris/SWAY.png",
     "/org/gtk/arcris/MANGO.png",
@@ -77,7 +79,6 @@ static const char* WM_IMAGE_RESOURCES[] = {
 
 // Declaración forward de funciones
 static gboolean page5_save_installation_type_variable(InstallationType type);
-static gboolean page5_remove_variable_from_config(const char* variable_name);
 
 // Función de debugging para verificar que las imágenes se carguen correctamente
 static void page5_debug_check_image_resources(void)
@@ -85,22 +86,19 @@ static void page5_debug_check_image_resources(void)
     LOG_INFO("Verificando recursos de imágenes...");
 
     // Verificar recursos DE
-    for (int i = 0; i < G_N_ELEMENTS(DE_IMAGE_RESOURCES); i++) {
-        GBytes *resource = g_resources_lookup_data(DE_IMAGE_RESOURCES[i], G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
-        if (resource) {
+    for (guint i = 0; i < G_N_ELEMENTS(DE_IMAGE_RESOURCES); i++) {
+        // get_info solo consulta el índice: no descomprime la imagen
+        if (g_resources_get_info(DE_IMAGE_RESOURCES[i], G_RESOURCE_LOOKUP_FLAGS_NONE, NULL, NULL, NULL)) {
             LOG_INFO("✓ Recurso DE encontrado: %s", DE_IMAGE_RESOURCES[i]);
-            g_bytes_unref(resource);
         } else {
             LOG_ERROR("✗ Recurso DE no encontrado: %s", DE_IMAGE_RESOURCES[i]);
         }
     }
 
     // Verificar recursos WM
-    for (int i = 0; i < G_N_ELEMENTS(WM_IMAGE_RESOURCES); i++) {
-        GBytes *resource = g_resources_lookup_data(WM_IMAGE_RESOURCES[i], G_RESOURCE_LOOKUP_FLAGS_NONE, NULL);
-        if (resource) {
+    for (guint i = 0; i < G_N_ELEMENTS(WM_IMAGE_RESOURCES); i++) {
+        if (g_resources_get_info(WM_IMAGE_RESOURCES[i], G_RESOURCE_LOOKUP_FLAGS_NONE, NULL, NULL, NULL)) {
             LOG_INFO("✓ Recurso WM encontrado: %s", WM_IMAGE_RESOURCES[i]);
-            g_bytes_unref(resource);
         } else {
             LOG_ERROR("✗ Recurso WM no encontrado: %s", WM_IMAGE_RESOURCES[i]);
         }
@@ -135,6 +133,16 @@ static void page5_force_image_refresh(Page5Data *data)
             LOG_INFO("Imagen WM forzada a actualizar: %s", resource);
         }
     }
+}
+
+// Envoltorio para g_idle_add: una función void usada como GSourceFunc devuelve
+// un valor indefinido y el idle podía repetirse sin fin recargando la imagen.
+static gboolean page5_force_image_refresh_idle(gpointer user_data)
+{
+    (void)user_data;
+    if (g_page5_data)
+        page5_force_image_refresh(g_page5_data);
+    return G_SOURCE_REMOVE;
 }
 
 // Función de prueba para verificar que las imágenes se cargan correctamente
@@ -296,11 +304,8 @@ void page5_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     g_timeout_add(500, page5_test_images_loaded, g_page5_data);
 
     // Guardar el tipo de instalación por defecto (TERMINAL) al iniciar
+    // (también limpia DESKTOP_ENVIRONMENT y WINDOW_MANAGER, que son excluyentes)
     page5_save_installation_type_variable(INSTALL_TYPE_TERMINAL);
-
-    // Limpiar variables DE y WM al iniciar en modo TERMINAL (son mutuamente excluyentes)
-    page5_remove_variable_from_config("DESKTOP_ENVIRONMENT");
-    page5_remove_variable_from_config("WINDOW_MANAGER");
 
     // Liberar el builder de la página
     g_object_unref(page_builder);
@@ -411,7 +416,7 @@ void page5_show_de_page(Page5Data *data)
     page5_update_de_preview(data);
 
     // Forzar actualización de imagen después de mostrar la página
-    g_idle_add((GSourceFunc)page5_force_image_refresh, data);
+    g_idle_add(page5_force_image_refresh_idle, NULL);
 
     LOG_INFO("Mostrando página de selección de entorno de escritorio");
 }
@@ -425,7 +430,7 @@ void page5_show_wm_page(Page5Data *data)
     page5_update_wm_preview(data);
 
     // Forzar actualización de imagen después de mostrar la página
-    g_idle_add((GSourceFunc)page5_force_image_refresh, data);
+    g_idle_add(page5_force_image_refresh_idle, NULL);
 
     LOG_INFO("Mostrando página de selección de gestor de ventanas");
 }
@@ -468,197 +473,102 @@ static GtkWidget* page5_get_next_button(Page5Data *data)
     return GTK_WIDGET(data->next_button);
 }
 
-// Función auxiliar para guardar variable DE en el archivo de configuración
-static gboolean page5_save_de_variable(DesktopEnvironmentType de)
+// ── Guardado en variables.sh ────────────────────────────────────────────────
+//
+// Cada cambio se aplica con una única lectura + escritura del archivo
+// (antes un solo clic llegaba a leerlo y reescribirlo tres veces).
+
+static const char *page5_de_var_name(DesktopEnvironmentType de)
 {
-    GError *error = NULL;
-    gchar *config_content = NULL;
-    const gchar *config_path = "data/bash/variables.sh";
-
-    if (!g_file_get_contents(config_path, &config_content, NULL, &error)) {
-        LOG_ERROR("Error al leer archivo de configuración: %s", error ? error->message : "Unknown error");
-        if (error) g_error_free(error);
-        return FALSE;
-    }
-
     /* Orden exacto del enum DesktopEnvironmentType en page5.h */
     static const char *de_names[] = {
         "GNOME", "KDE", "XFCE4", "BUDGIE", "CINNAMON", "LXDE", "LXQT",
         "COSMIC", "MATE", "CUTEFISH", "UKUI", "PANTHEON", "ENLIGHTENMENT"
     };
-    gchar *de_name = g_strdup(de < (int)(sizeof(de_names)/sizeof(de_names[0])) ? de_names[de] : "GNOME");
+    return ((guint)de < G_N_ELEMENTS(de_names)) ? de_names[de] : "GNOME";
+}
 
-    GString *content = g_string_new(config_content);
-    g_free(config_content);
+static const char *page5_wm_var_name(WindowManagerType wm)
+{
+    /* Orden exacto del enum WindowManagerType en page5.h */
+    static const char *wm_names[] = {
+        "HYPRLAND", "MIST", "NIRI", "SWAY", "MANGO", "DWL", "DWM", "I3WM",
+        "BSPWM", "QTITLE", "AWESOME", "XMONAD", "OPENBOX"
+    };
+    return ((guint)wm < G_N_ELEMENTS(wm_names)) ? wm_names[wm] : "HYPRLAND";
+}
 
-    vars_upsert_after(content, "DESKTOP_ENVIRONMENT", de_name, "INSTALLATION_TYPE");
-    vars_trim_trailing_newlines(content);
-    gboolean success = g_file_set_contents(config_path, content->str, -1, &error);
-    if (error) {
-        LOG_ERROR("Error al guardar variable DE: %s", error->message);
-        g_error_free(error);
-        success = FALSE;
-    } else {
-        LOG_INFO("Variable DE guardada: %s", de_name);
-    }
+static void apply_de_variable(GString *content, gpointer user_data)
+{
+    vars_upsert_after(content, "DESKTOP_ENVIRONMENT", (const gchar *)user_data,
+                      "INSTALLATION_TYPE");
+}
 
-    g_string_free(content, TRUE);
-    g_free(de_name);
-    return success;
+static gboolean page5_save_de_variable(DesktopEnvironmentType de)
+{
+    const char *de_name = page5_de_var_name(de);
+    gboolean ok = vars_update(apply_de_variable, (gpointer)de_name);
+    if (ok) LOG_INFO("Variable DE guardada: %s", de_name);
+    return ok;
+}
+
+static void apply_wm_variable(GString *content, gpointer user_data)
+{
+    vars_upsert_after(content, "WINDOW_MANAGER", (const gchar *)user_data,
+                      "INSTALLATION_TYPE");
 }
 
 static gboolean page5_save_wm_variable(WindowManagerType wm)
 {
-    GError *error = NULL;
-    gchar *config_content = NULL;
-    const gchar *config_path = "data/bash/variables.sh";
+    const char *wm_name = page5_wm_var_name(wm);
+    gboolean ok = vars_update(apply_wm_variable, (gpointer)wm_name);
+    if (ok) LOG_INFO("Variable WM guardada: %s", wm_name);
+    return ok;
+}
 
-    if (!g_file_get_contents(config_path, &config_content, NULL, &error)) {
-        LOG_ERROR("Error al leer archivo de configuración: %s", error ? error->message : "Unknown error");
-        if (error) g_error_free(error);
-        return FALSE;
+// Elimina una variable y el comentario antiguo que la acompañaba
+static void remove_selection_variable(GString *content, const char *name,
+                                      const char *comment_prefix)
+{
+    vars_remove(content, name);
+
+    gchar **lines = g_strsplit(content->str, "\n", -1);
+    GString *result = g_string_sized_new(content->len);
+    for (int i = 0; lines[i] != NULL; i++) {
+        if (lines[i + 1] == NULL && lines[i][0] == '\0') break;
+        if (g_str_has_prefix(lines[i], comment_prefix)) continue;
+        g_string_append(result, lines[i]);
+        g_string_append_c(result, '\n');
     }
+    g_strfreev(lines);
+    g_string_assign(content, result->str);
+    g_string_free(result, TRUE);
+}
 
-    /* Orden exacto del enum WindowManagerType en page5.h */
-    static const char *wm_names[] = {
-        "HYPRLAND", "NIRI", "SWAY", "MANGO", "DWL", "DWM", "I3WM",
-        "BSPWM", "QTITLE", "AWESOME", "XMONAD", "OPENBOX"
-    };
-    gchar *wm_name = g_strdup(wm < (int)(sizeof(wm_names)/sizeof(wm_names[0])) ? wm_names[wm] : "HYPRLAND");
+// Guarda INSTALLATION_TYPE y elimina, en la misma pasada, las variables que
+// no corresponden a ese tipo (DE y WM son mutuamente excluyentes).
+static void apply_installation_type(GString *content, gpointer user_data)
+{
+    InstallationType type = GPOINTER_TO_INT(user_data);
+    static const char *type_names[] = { "TERMINAL", "DESKTOP", "WINDOW_MANAGER" };
+    const char *type_name =
+        ((guint)type < G_N_ELEMENTS(type_names)) ? type_names[type] : "TERMINAL";
 
-    GString *content = g_string_new(config_content);
-    g_free(config_content);
+    vars_upsert(content, "INSTALLATION_TYPE", type_name);
 
-    vars_upsert_after(content, "WINDOW_MANAGER", wm_name, "INSTALLATION_TYPE");
-    vars_trim_trailing_newlines(content);
-    gboolean success = g_file_set_contents(config_path, content->str, -1, &error);
-    if (error) {
-        LOG_ERROR("Error al guardar variable WM: %s", error->message);
-        g_error_free(error);
-        success = FALSE;
-    } else {
-        LOG_INFO("Variable WM guardada: %s", wm_name);
-    }
-
-    g_string_free(content, TRUE);
-    g_free(wm_name);
-    return success;
+    if (type != INSTALL_TYPE_DESKTOP)
+        remove_selection_variable(content, "DESKTOP_ENVIRONMENT",
+                                  "# Variable DE seleccionada");
+    if (type != INSTALL_TYPE_WINDOW_MANAGER)
+        remove_selection_variable(content, "WINDOW_MANAGER",
+                                  "# Variable WM seleccionada");
 }
 
 static gboolean page5_save_installation_type_variable(InstallationType type)
 {
-    GError *error = NULL;
-    gchar *config_content = NULL;
-    const gchar *config_path = "data/bash/variables.sh";
-
-    if (!g_file_get_contents(config_path, &config_content, NULL, &error)) {
-        LOG_ERROR("Error al leer archivo de configuración: %s", error ? error->message : "Unknown error");
-        if (error) g_error_free(error);
-        return FALSE;
-    }
-
-    static const char *type_names[] = { "TERMINAL", "DESKTOP", "WINDOW_MANAGER" };
-    gchar *type_name = g_strdup(type < (int)(sizeof(type_names)/sizeof(type_names[0])) ? type_names[type] : "TERMINAL");
-
-    GString *content = g_string_new(config_content);
-    g_free(config_content);
-
-    vars_upsert(content, "INSTALLATION_TYPE", type_name);
-    vars_trim_trailing_newlines(content);
-    gboolean success = g_file_set_contents(config_path, content->str, -1, &error);
-    if (error) {
-        LOG_ERROR("Error al guardar tipo de instalación: %s", error->message);
-        g_error_free(error);
-        success = FALSE;
-    } else {
-        LOG_INFO("Tipo de instalación guardado: %s", type_name);
-    }
-
-    g_string_free(content, TRUE);
-    g_free(type_name);
-    return success;
-}
-
-static gboolean page5_remove_variable_from_config(const char* variable_name)
-{
-    GError *error = NULL;
-    gchar *config_content = NULL;
-    const gchar *config_path = "data/bash/variables.sh";
-
-    LOG_INFO("=== Iniciando eliminación de variable: %s ===", variable_name);
-
-    // Leer el archivo actual
-    if (!g_file_get_contents(config_path, &config_content, NULL, &error)) {
-        LOG_ERROR("Error al leer archivo de configuración: %s", error ? error->message : "Unknown error");
-        if (error) g_error_free(error);
-        return FALSE;
-    }
-
-    LOG_INFO("Archivo leído exitosamente, tamaño: %lu caracteres", strlen(config_content));
-
-    // Buscar y eliminar la variable especificada
-    gchar **lines = g_strsplit(config_content, "\n", -1);
-    GString *new_content = g_string_new("");
-    gboolean found = FALSE;
-    int total_lines = 0;
-
-    // Contar líneas totales
-    while (lines[total_lines] != NULL) total_lines++;
-
-    // Crear el patrón a buscar
-    gchar *variable_pattern = g_strdup_printf("%s=", variable_name);
-    gchar *comment_pattern = g_strdup_printf("# Variable %s seleccionada",
-                                            g_str_has_prefix(variable_name, "DESKTOP") ? "DE" :
-                                            g_str_has_prefix(variable_name, "WINDOW") ? "WM" : "");
-
-    LOG_INFO("Buscando patrón: '%s'", variable_pattern);
-    LOG_INFO("Buscando comentario: '%s'", comment_pattern);
-
-    for (int i = 0; lines[i] != NULL; i++) {
-        if (g_str_has_prefix(lines[i], variable_pattern)) {
-            // Omitir la línea de la variable
-            found = TRUE;
-            LOG_INFO("¡Variable %s encontrada en línea %d y eliminada! Contenido: '%s'", variable_name, i, lines[i]);
-            continue;
-        } else if (strlen(comment_pattern) > 0 && g_str_has_prefix(lines[i], comment_pattern)) {
-            // Omitir el comentario asociado
-            LOG_INFO("Comentario asociado eliminado en línea %d: '%s'", i, lines[i]);
-            continue;
-        } else {
-            // Mantener la línea original
-            g_string_append(new_content, lines[i]);
-            if (lines[i + 1] != NULL) {
-                g_string_append_c(new_content, '\n');
-            }
-        }
-    }
-
-    // Escribir el nuevo contenido solo si se encontró la variable
-    gboolean success = TRUE;
-    if (found) {
-        LOG_INFO("Escribiendo archivo actualizado sin la variable %s", variable_name);
-        vars_trim_trailing_newlines(new_content);
-        success = g_file_set_contents(config_path, new_content->str, -1, &error);
-
-        if (error) {
-            LOG_ERROR("Error al eliminar variable %s: %s", variable_name, error->message);
-            g_error_free(error);
-            success = FALSE;
-        } else {
-            LOG_INFO("✅ Variable %s eliminada exitosamente del archivo", variable_name);
-        }
-    } else {
-        LOG_INFO("⚠️ Variable %s no encontrada en el archivo (puede que ya no exista)", variable_name);
-    }
-
-    g_strfreev(lines);
-    g_string_free(new_content, TRUE);
-    g_free(config_content);
-    g_free(variable_pattern);
-    g_free(comment_pattern);
-
-    LOG_INFO("=== Finalizada eliminación de variable: %s (éxito: %s) ===", variable_name, success ? "SÍ" : "NO");
-    return success;
+    gboolean ok = vars_update(apply_installation_type, GINT_TO_POINTER(type));
+    if (ok) LOG_INFO("Tipo de instalación guardado (%d)", (int)type);
+    return ok;
 }
 
 // Función para actualizar el estado de los botones go-next-symbolic
@@ -809,11 +719,8 @@ void on_page5_terminal_check_toggled(GtkCheckButton *check, gpointer user_data)
         page5_set_installation_type(data, INSTALL_TYPE_TERMINAL);
 
         // Guardar el tipo de instalación en variables.sh
+        // (también limpia DESKTOP_ENVIRONMENT y WINDOW_MANAGER)
         page5_save_installation_type_variable(INSTALL_TYPE_TERMINAL);
-
-        // Limpiar variables DE y WM en modo TERMINAL (son mutuamente excluyentes)
-        page5_remove_variable_from_config("DESKTOP_ENVIRONMENT");
-        page5_remove_variable_from_config("WINDOW_MANAGER");
 
         // Activar el botón siguiente del GtkRevealer
         GtkWidget *next_button = page5_get_next_button(data);
@@ -835,10 +742,8 @@ void on_page5_desktop_check_toggled(GtkCheckButton *check, gpointer user_data)
         page5_set_installation_type(data, INSTALL_TYPE_DESKTOP);
 
         // Guardar el tipo de instalación en variables.sh
+        // (también elimina WINDOW_MANAGER: son mutuamente excluyentes)
         page5_save_installation_type_variable(INSTALL_TYPE_DESKTOP);
-
-        // Eliminar variable WINDOW_MANAGER si existe (son mutuamente excluyentes)
-        page5_remove_variable_from_config("WINDOW_MANAGER");
 
         // Desactivar el botón siguiente del GtkRevealer
         GtkWidget *next_button = page5_get_next_button(data);
@@ -860,10 +765,8 @@ void on_page5_wm_check_toggled(GtkCheckButton *check, gpointer user_data)
         page5_set_installation_type(data, INSTALL_TYPE_WINDOW_MANAGER);
 
         // Guardar el tipo de instalación en variables.sh
+        // (también elimina DESKTOP_ENVIRONMENT: son mutuamente excluyentes)
         page5_save_installation_type_variable(INSTALL_TYPE_WINDOW_MANAGER);
-
-        // Eliminar variable DESKTOP_ENVIRONMENT si existe (son mutuamente excluyentes)
-        page5_remove_variable_from_config("DESKTOP_ENVIRONMENT");
 
         // Desactivar el botón siguiente del GtkRevealer
         GtkWidget *next_button = page5_get_next_button(data);
@@ -887,7 +790,6 @@ void on_page5_de_combo_changed(AdwComboRow *combo, GParamSpec *pspec, gpointer u
 
     data->current_de = de;
     page5_update_de_preview(data);
-    page5_force_image_refresh(data);
 
     // Guardar automáticamente la variable DE cuando cambia la selección
     page5_save_de_variable(de);
@@ -905,7 +807,6 @@ void on_page5_wm_combo_changed(AdwComboRow *combo, GParamSpec *pspec, gpointer u
 
     data->current_wm = wm;
     page5_update_wm_preview(data);
-    page5_force_image_refresh(data);
 
     // Guardar automáticamente la variable WM cuando cambia la selección
     page5_save_wm_variable(wm);
@@ -1018,11 +919,6 @@ void on_page5_desktop_next_button_clicked(GtkButton *button, gpointer user_data)
 
         // Guardar la variable usando la función auxiliar
         page5_save_de_variable(de);
-    }
-
-    if (data->current_type == INSTALL_TYPE_DESKTOP) {
-        page5_show_de_page(data);
-        LOG_INFO("Navegando a página DE con botón go-next");
     }
 
     if (data->current_type == INSTALL_TYPE_DESKTOP) {

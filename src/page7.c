@@ -1,17 +1,45 @@
 #include "page7.h"
+#include "variables_utils.h"
 #include "page8.h"
 #include "config.h"
 #include "i18n.h"
 #include <stdio.h>
 
 #include <string.h>
+#include "disk_preview.h"
+#include "window_extras.h"
+#include <stdarg.h>
 
 // Variable global para datos de la página 7
 static Page7Data *g_page7_data = NULL;
 
 // Función principal de inicialización de la página 7
+/* Drivers y Extras son desplegables dentro del desplegable Sistema. El tema
+ * pinta la flecha "abierta" de todo lo que cuelga de un desplegable abierto,
+ * así que las suyas saldrían giradas aun estando cerrados: se corrige aquí. */
+static void page7_install_css(void)
+{
+    static gboolean installed = FALSE;
+    if (installed) return;
+    installed = TRUE;
+
+    GtkCssProvider *provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(provider,
+        "row.expander row.expander:not(:checked) image.expander-row-arrow {"
+        "  opacity: var(--dim-opacity, 0.55); color: inherit; }"
+        "row.expander row.expander:not(:checked) image.expander-row-arrow:dir(ltr) {"
+        "  -gtk-icon-transform: rotate(0.5turn); }"
+        "row.expander row.expander:not(:checked) image.expander-row-arrow:dir(rtl) {"
+        "  -gtk-icon-transform: rotate(-0.5turn); }");
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+        GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(provider);
+}
+
 void page7_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *revealer)
 {
+    page7_install_css();
+
     // Allocar memoria para los datos de la página
     g_page7_data = g_malloc0(sizeof(Page7Data));
     
@@ -39,12 +67,25 @@ void page7_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     
     // Obtener widgets de Sistema Local
     g_page7_data->teclado_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "teclado_row"));
+    g_page7_data->teclado_tty_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "teclado_tty_row"));
+    g_page7_data->sistema_local_expander = ADW_EXPANDER_ROW(gtk_builder_get_object(page_builder, "sistema_local_expander"));
+    g_page7_data->usuario_expander = ADW_EXPANDER_ROW(gtk_builder_get_object(page_builder, "usuario_expander"));
+    g_page7_data->personalizacion_expander = ADW_EXPANDER_ROW(gtk_builder_get_object(page_builder, "personalizacion_expander"));
     g_page7_data->zona_horaria_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "zona_horaria_row"));
     g_page7_data->ubicacion_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "ubicacion_row"));
     
     // Obtener widgets de Selección de Disco
-    g_page7_data->disco_seleccionado_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "disco_seleccionado_row"));
-    g_page7_data->firmware_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "firmware_row"));
+    g_page7_data->disco_seleccionado_row = ADW_EXPANDER_ROW(gtk_builder_get_object(page_builder, "disco_seleccionado_row"));
+    if (g_page7_data->disco_seleccionado_row) {
+        // Vista previa del disco (ahora / después) como contenido del desplegable
+        GtkWidget *preview_row = gtk_list_box_row_new();
+        gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(preview_row), FALSE);
+        gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(preview_row), FALSE);
+        gtk_widget_set_focusable(preview_row, FALSE);
+        g_page7_data->disk_preview = disk_preview_new();
+        gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(preview_row), g_page7_data->disk_preview);
+        adw_expander_row_add_row(g_page7_data->disco_seleccionado_row, preview_row);
+    }
     g_page7_data->particionado_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "particionado_row"));
     
     // Obtener widgets de Usuario
@@ -56,6 +97,15 @@ void page7_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     
     // Obtener widgets de Sistema
     g_page7_data->kernel_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "kernel_row"));
+    g_page7_data->extras_expander = ADW_EXPANDER_ROW(gtk_builder_get_object(page_builder, "extras_expander"));
+    g_page7_data->extras_bootloader_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_bootloader_row"));
+    g_page7_data->extras_shell_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_shell_row"));
+    g_page7_data->extras_dm_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_dm_row"));
+    g_page7_data->extras_plymouth_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_plymouth_row"));
+    g_page7_data->extras_tools_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "extras_tools_row"));
+    g_page7_data->repositorios_row = ADW_ACTION_ROW(gtk_builder_get_object(page_builder, "repositorios_row"));
+    g_page7_data->edit_extras_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_extras_button"));
+    g_page7_data->edit_repositorios_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_repositorios_button"));
     g_page7_data->drivers_expander = ADW_EXPANDER_ROW(gtk_builder_get_object(page_builder, "drivers_expander"));
     
     // Obtener widgets de drivers expandibles
@@ -70,12 +120,11 @@ void page7_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     
     // Obtener botones de editar - Sistema Local
     g_page7_data->edit_teclado_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_teclado_button"));
+    g_page7_data->edit_teclado_tty_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_teclado_tty_button"));
     g_page7_data->edit_zona_horaria_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_zona_horaria_button"));
     g_page7_data->edit_ubicacion_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_ubicacion_button"));
     
     // Obtener botones de editar - Selección de Disco
-    g_page7_data->edit_disco_seleccionado_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_disco_seleccionado_button"));
-    g_page7_data->edit_firmware_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_firmware_button"));
     g_page7_data->edit_particionado_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "edit_particionado_button"));
     
     // Obtener botones de editar - Usuario
@@ -98,14 +147,11 @@ void page7_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     // Obtener widgets de sección para traducción
     g_page7_data->status_page = ADW_STATUS_PAGE(gtk_builder_get_object(page_builder, "page7"));
     g_page7_data->group_sistema_local = ADW_PREFERENCES_GROUP(gtk_builder_get_object(page_builder, "group_sistema_local"));
-    g_page7_data->group_disco = ADW_PREFERENCES_GROUP(gtk_builder_get_object(page_builder, "group_disco"));
-    g_page7_data->group_usuario = ADW_PREFERENCES_GROUP(gtk_builder_get_object(page_builder, "group_usuario"));
-    g_page7_data->group_personalizacion = ADW_PREFERENCES_GROUP(gtk_builder_get_object(page_builder, "group_personalizacion"));
-    g_page7_data->group_sistema = ADW_PREFERENCES_GROUP(gtk_builder_get_object(page_builder, "group_sistema"));
+    g_page7_data->sistema_expander = ADW_EXPANDER_ROW(gtk_builder_get_object(page_builder, "sistema_expander"));
     
     // Verificar que se obtuvieron todos los widgets necesarios
     if (!g_page7_data->teclado_row || !g_page7_data->zona_horaria_row || !g_page7_data->ubicacion_row ||
-        !g_page7_data->disco_seleccionado_row || !g_page7_data->firmware_row || !g_page7_data->particionado_row ||
+        !g_page7_data->disco_seleccionado_row || !g_page7_data->particionado_row ||
         !g_page7_data->nombre_usuario_row || !g_page7_data->hostname_row ||
         !g_page7_data->entorno_escritorio_row || !g_page7_data->kernel_row ||
         !g_page7_data->drivers_expander || !g_page7_data->driver_video_row || !g_page7_data->driver_audio_row ||
@@ -147,16 +193,22 @@ void page7_setup_widgets(Page7Data *data)
     // Conectar señales de los botones de editar - Sistema Local
     g_signal_connect(data->edit_teclado_button, "clicked", 
                      G_CALLBACK(on_edit_teclado_button_clicked), data);
+    if (data->edit_teclado_tty_button)
+        g_signal_connect(data->edit_teclado_tty_button, "clicked",
+                         G_CALLBACK(on_edit_teclado_button_clicked), data);
+    // Extras y repositorios se editan en la misma página que el kernel
+    if (data->edit_extras_button)
+        g_signal_connect(data->edit_extras_button, "clicked",
+                         G_CALLBACK(on_edit_kernel_button_clicked), data);
+    if (data->edit_repositorios_button)
+        g_signal_connect(data->edit_repositorios_button, "clicked",
+                         G_CALLBACK(on_edit_kernel_button_clicked), data);
     g_signal_connect(data->edit_zona_horaria_button, "clicked", 
                      G_CALLBACK(on_edit_zona_horaria_button_clicked), data);
     g_signal_connect(data->edit_ubicacion_button, "clicked", 
                      G_CALLBACK(on_edit_ubicacion_button_clicked), data);
     
     // Conectar señales de los botones de editar - Selección de Disco
-    g_signal_connect(data->edit_disco_seleccionado_button, "clicked", 
-                     G_CALLBACK(on_edit_disco_seleccionado_button_clicked), data);
-    g_signal_connect(data->edit_firmware_button, "clicked", 
-                     G_CALLBACK(on_edit_firmware_button_clicked), data);
     g_signal_connect(data->edit_particionado_button, "clicked", 
                      G_CALLBACK(on_edit_particionado_button_clicked), data);
     
@@ -222,7 +274,10 @@ void page7_load_sistema_local_data(Page7Data *data)
     gchar *keyboard_layout = page7_read_variable_from_file("KEYBOARD_LAYOUT");
     gchar *keymap_tty = page7_read_variable_from_file("KEYMAP_TTY");
     gchar *keyboard_info = page7_format_keyboard_info(keyboard_layout, keymap_tty);
-    adw_action_row_set_subtitle(data->teclado_row, keyboard_info);
+    const gchar *not_set = i18n_t("No configurado");
+    adw_action_row_set_subtitle(data->teclado_row, keyboard_layout ? keyboard_layout : not_set);
+    if (data->teclado_tty_row)
+        adw_action_row_set_subtitle(data->teclado_tty_row, keymap_tty ? keymap_tty : not_set);
     
     // Cargar datos de zona horaria
     gchar *timezone = page7_read_variable_from_file("TIMEZONE");
@@ -233,6 +288,14 @@ void page7_load_sistema_local_data(Page7Data *data)
     gchar *locale = page7_read_variable_from_file("LOCALE");
     gchar *locale_info = page7_format_locale_info(locale);
     adw_action_row_set_subtitle(data->ubicacion_row, locale_info);
+
+    // Resumen en la fila plegada: "latam · America/Lima · es_PE"
+    if (data->sistema_local_expander) {
+        gchar *summary = g_strdup_printf("%s · %s · %s",
+            keyboard_layout ? keyboard_layout : not_set, timezone_info, locale_info);
+        adw_expander_row_set_subtitle(data->sistema_local_expander, summary);
+        g_free(summary);
+    }
     
     // Limpiar memoria
     g_free(keyboard_layout);
@@ -266,12 +329,11 @@ void page7_load_disco_data(Page7Data *data)
     } else {
         disk_info = g_strdup(i18n_t("No seleccionado"));
     }
-    adw_action_row_set_subtitle(data->disco_seleccionado_row, disk_info);
+    disk_preview_update(data->disk_preview, selected_disk);
     
     // Cargar tipo de firmware
     gchar *firmware_type = page7_get_firmware_type(selected_disk);
     const gchar *firmware_info = firmware_type ? firmware_type : i18n_t("No detectado");
-    adw_action_row_set_subtitle(data->firmware_row, firmware_info);
     
     // Cargar datos del tipo de particionado
     gchar *partition_mode = page7_read_variable_from_file("PARTITION_MODE");
@@ -290,6 +352,11 @@ void page7_load_disco_data(Page7Data *data)
     }
 
     adw_action_row_set_subtitle(data->particionado_row, partition_info);
+
+    // Resumen en la fila plegada: "/dev/sda (223,6 GB) · UEFI · Automático (EXT4)"
+    gchar *disk_summary = g_strdup_printf("%s · %s · %s", disk_info, firmware_info, partition_info);
+    adw_expander_row_set_subtitle(data->disco_seleccionado_row, disk_summary);
+    g_free(disk_summary);
     g_free(partition_info);
 
     // Limpiar memoria
@@ -317,6 +384,13 @@ void page7_load_usuario_data(Page7Data *data)
     gchar *hostname = page7_read_variable_from_file("HOSTNAME");
     const gchar *hostname_info = hostname ? hostname : i18n_t("No configurado");
     adw_action_row_set_subtitle(data->hostname_row, hostname_info);
+
+    // Resumen en la fila plegada: "usuario · equipo"
+    if (data->usuario_expander) {
+        gchar *summary = g_strdup_printf("%s · %s", user_info, hostname_info);
+        adw_expander_row_set_subtitle(data->usuario_expander, summary);
+        g_free(summary);
+    }
     
     // Limpiar memoria
     g_free(username);
@@ -352,6 +426,8 @@ void page7_load_personalizacion_data(Page7Data *data)
     }
     
     adw_action_row_set_subtitle(data->entorno_escritorio_row, entorno_info);
+    if (data->personalizacion_expander)
+        adw_expander_row_set_subtitle(data->personalizacion_expander, entorno_info);
     
     // Limpiar memoria
     g_free(installation_type);
@@ -360,6 +436,106 @@ void page7_load_personalizacion_data(Page7Data *data)
     g_free(entorno_info);
     
     LOG_INFO("Datos de personalización cargados en el resumen");
+}
+
+/* Une con ", " los textos no nulos; `empty` si no hay ninguno. */
+static gchar *page7_join_list(const gchar *empty, ...)
+{
+    GString *out = g_string_new(NULL);
+    va_list args;
+    va_start(args, empty);
+    for (const gchar *item; (item = va_arg(args, const gchar *)) != NULL; ) {
+        if (!*item) continue;
+        if (out->len) g_string_append(out, ", ");
+        g_string_append(out, item);
+    }
+    va_end(args);
+    if (out->len == 0) g_string_append(out, empty);
+    return g_string_free(out, FALSE);
+}
+
+static gboolean page7_var_is_true(const gchar *name)
+{
+    g_autofree gchar *value = page7_read_variable_from_file(name);
+    return g_strcmp0(value, "true") == 0;
+}
+
+/* Utilidades elegidas, de UTILITIES_APPS=("firefox" "vlc"):
+ * "2 apps elegidas: firefox, vlc". */
+static gchar *page7_utilities_summary(void)
+{
+    g_autofree gchar *raw = page7_read_variable_from_file("UTILITIES_APPS");
+    GString *names = g_string_new(NULL);
+    guint count = 0;
+
+    if (raw) {
+        // Quitar los paréntesis del array y las comillas de cada elemento
+        g_strdelimit(raw, "()\"", ' ');
+        g_auto(GStrv) apps = g_strsplit(raw, " ", -1);
+        for (gchar **app = apps; *app; app++) {
+            if (!**app) continue;
+            if (count++ > 0) g_string_append(names, ", ");
+            g_string_append(names, *app);
+        }
+    }
+
+    gchar *title = count == 1 ? g_strdup(i18n_t("1 app elegida"))
+                              : g_strdup_printf(i18n_t("%u apps elegidas"), count);
+    gchar *summary = count > 0 ? g_strdup_printf("%s: %s", title, names->str) : g_strdup(title);
+    g_free(title);
+    g_string_free(names, TRUE);
+    return summary;
+}
+
+/* Extras (bootloader, shell, gestor de inicio, herramientas) y repositorios */
+static void page7_load_extras_data(Page7Data *data)
+{
+    g_autofree gchar *bootloader = page7_read_variable_from_file("BOOTLOADER");
+    g_autofree gchar *shell = page7_read_variable_from_file("SYSTEM_SHELL");
+    g_autofree gchar *dm = page7_read_variable_from_file("DISPLAY_MANAGER");
+
+    const gchar *bootloader_name = window_extras_option_title("BOOTLOADER", bootloader ? bootloader : "grub");
+    const gchar *shell_name = window_extras_option_title("SYSTEM_SHELL", shell ? shell : "bash");
+    const gchar *dm_name = window_extras_option_title("DISPLAY_MANAGER", dm ? dm : "auto");
+    g_autofree gchar *plymouth = page7_read_variable_from_file("PLYMOUTH");
+    const gchar *plymouth_name = window_extras_option_title("PLYMOUTH", plymouth ? plymouth : "none");
+
+    g_autofree gchar *tools = page7_join_list(i18n_t("Ninguna"),
+        page7_var_is_true("INSTALL_YAY") ? "yay" : "",
+        page7_var_is_true("INSTALL_PARU") ? "paru" : "",
+        page7_var_is_true("INSTALL_FLATPAK") ? "Flatpak" : "", NULL);
+
+    if (data->extras_bootloader_row) adw_action_row_set_subtitle(data->extras_bootloader_row, bootloader_name);
+    if (data->extras_shell_row)      adw_action_row_set_subtitle(data->extras_shell_row, shell_name);
+    if (data->extras_dm_row)         adw_action_row_set_subtitle(data->extras_dm_row, dm_name);
+    if (data->extras_plymouth_row)   adw_action_row_set_subtitle(data->extras_plymouth_row, plymouth_name);
+    if (data->extras_tools_row)      adw_action_row_set_subtitle(data->extras_tools_row, tools);
+
+    if (data->extras_expander) {
+        g_autofree gchar *summary = g_strdup_printf("%s · %s · %s", bootloader_name, shell_name, dm_name);
+        adw_expander_row_set_subtitle(data->extras_expander, summary);
+    }
+
+    // Resumen del bloque Sistema plegado: "linux · GRUB · bash"
+    if (data->sistema_expander) {
+        g_autofree gchar *kernel = page7_read_variable_from_file("SELECTED_KERNEL");
+        g_autofree gchar *summary = g_strdup_printf("%s · %s · %s",
+            kernel ? kernel : "linux", bootloader_name, shell_name);
+        adw_expander_row_set_subtitle(data->sistema_expander, summary);
+    }
+
+    if (data->repositorios_row) {
+        g_autofree gchar *mirror_mode = page7_read_variable_from_file("REPOS_MIRROR_MODE");
+        g_autofree gchar *repos = page7_join_list("",
+            i18n_t("Oficiales"),
+            page7_var_is_true("REPOS_CHAOTIC_AUR") ? "Chaotic-AUR" : "",
+            page7_var_is_true("REPOS_ARCHLINUXCN") ? "ArchLinuxCN" : "",
+            page7_var_is_true("REPOS_CACHYOS") ? "CachyOS" : "", NULL);
+        g_autofree gchar *summary = g_strdup_printf("%s · %s", repos,
+            g_strcmp0(mirror_mode, "manual") == 0 ? i18n_t("Mirrors manuales")
+                                                  : i18n_t("Mirrors automáticos"));
+        adw_action_row_set_subtitle(data->repositorios_row, summary);
+    }
 }
 
 // Función para cargar datos del sistema
@@ -379,18 +555,30 @@ void page7_load_sistema_data(Page7Data *data)
     page7_load_driver_details(data);
     
     // Cargar aplicaciones base
-    gchar *essential_apps_str = page7_read_variable_from_file("ESSENTIAL_APPS_ENABLED");
-    gboolean essential_apps = essential_apps_str && g_strcmp0(essential_apps_str, "true") == 0;
-    adw_action_row_set_subtitle(data->aplicaciones_base_row,
-        essential_apps ? i18n_t("Habilitadas")
-                       : i18n_t("Deshabilitadas"));
+    // Las aplicaciones base ya no se activan en bloque: se listan las elegidas
+    gchar *essential_apps_str = NULL;
+    {
+        g_autofree gchar *apps = page7_join_list(i18n_t("Ninguna"),
+            page7_var_is_true("FILESYSTEMS_ENABLED") ? i18n_t("Sistemas de archivos") : "",
+            page7_var_is_true("COMPRESSION_ENABLED") ? i18n_t("Compresión") : "",
+            page7_var_is_true("VIDEO_CODECS_ENABLED") ? i18n_t("Códecs") : "", NULL);
+        adw_action_row_set_subtitle(data->aplicaciones_base_row, apps);
+    }
+
+    // Extras y repositorios
+    page7_load_extras_data(data);
 
     // Cargar utilidades
     gchar *utilities_str = page7_read_variable_from_file("UTILITIES_ENABLED");
     gboolean utilities = utilities_str && g_strcmp0(utilities_str, "true") == 0;
-    adw_action_row_set_subtitle(data->utilidades_row,
-        utilities ? i18n_t("Habilitadas")
-                  : i18n_t("Deshabilitadas"));
+    if (utilities) {
+        // Con el interruptor activo se listan las aplicaciones elegidas
+        gchar *apps = page7_utilities_summary();
+        adw_action_row_set_subtitle(data->utilidades_row, apps);
+        g_free(apps);
+    } else {
+        adw_action_row_set_subtitle(data->utilidades_row, i18n_t("Deshabilitadas"));
+    }
     
     // Limpiar memoria
     g_free(kernel);
@@ -522,27 +710,7 @@ void on_edit_ubicacion_button_clicked(GtkButton *button, gpointer user_data)
 }
 
 // Callbacks de los botones de editar - Selección de Disco
-void on_edit_disco_seleccionado_button_clicked(GtkButton *button, gpointer user_data)
-{
-    Page7Data *data = (Page7Data *)user_data;
-    
-    if (page7_navigate_to_page3(data)) {
-        LOG_INFO("Editando selección de disco");
-    } else {
-        LOG_WARNING("No se pudo navegar a la página de selección de disco");
-    }
-}
 
-void on_edit_firmware_button_clicked(GtkButton *button, gpointer user_data)
-{
-    Page7Data *data = (Page7Data *)user_data;
-    
-    if (page7_navigate_to_page3(data)) {
-        LOG_INFO("Editando configuración de firmware");
-    } else {
-        LOG_WARNING("No se pudo navegar a la página de configuración de firmware");
-    }
-}
 
 void on_edit_particionado_button_clicked(GtkButton *button, gpointer user_data)
 {
@@ -662,10 +830,13 @@ void on_install_button_clicked(GtkButton *button, gpointer user_data)
     
     // Deshabilitar el botón durante la instalación
     gtk_widget_set_sensitive(GTK_WIDGET(data->install_button), FALSE);
-    adw_button_content_set_label(
-        ADW_BUTTON_CONTENT(gtk_button_get_child(data->install_button)),
-        "Instalando..."
-    );
+    // Tras un cambio de idioma el hijo del botón puede ser un GtkLabel
+    GtkWidget *install_child = gtk_button_get_child(data->install_button);
+    if (ADW_IS_BUTTON_CONTENT(install_child))
+        adw_button_content_set_label(ADW_BUTTON_CONTENT(install_child),
+                                     i18n_t("Instalando..."));
+    else
+        gtk_button_set_label(data->install_button, i18n_t("Instalando..."));
     
     // Inicializar page8 si no está inicializada
     LOG_INFO("DEBUG: Obteniendo page8_data...");
@@ -756,80 +927,56 @@ GtkWidget* page7_get_widget(void)
     return g_page7_data->main_content;
 }
 
+// ── Lectura de variables.sh ─────────────────────────────────────────────────
+//
+// El resumen consulta unas 20 variables seguidas. Antes cada consulta abría y
+// recorría el archivo entero; ahora se lee una vez y se reutiliza durante la
+// iteración actual del bucle principal (la caché se descarta en un idle, así
+// que nunca sirve datos de una pasada anterior).
+
+static GHashTable *g_page7_vars_cache = NULL;
+static guint g_page7_vars_cache_idle_id = 0;
+
+static gboolean page7_drop_vars_cache(gpointer user_data)
+{
+    (void)user_data;
+    g_clear_pointer(&g_page7_vars_cache, g_hash_table_unref);
+    g_page7_vars_cache_idle_id = 0;
+    return G_SOURCE_REMOVE;
+}
+
 // Funciones auxiliares para leer variables.sh
 gchar* page7_read_variable_from_file(const gchar* variable_name)
 {
     if (!variable_name) return NULL;
-    
-    gchar *file_path = g_build_filename(".", "data", "bash", "variables.sh", NULL);
-    FILE *file = fopen(file_path, "r");
-    
-    if (!file) {
-        LOG_WARNING("No se pudo abrir el archivo variables.sh");
-        g_free(file_path);
-        return NULL;
-    }
-    
-    gchar line[1024];
-    gchar *result = NULL;
-    
-    while (fgets(line, sizeof(line), file)) {
-        // Remover comentarios y líneas vacías
-        if (line[0] == '#' || line[0] == '\n') continue;
-        
-        // Crear patrón de búsqueda para variable con o sin export
-        gchar *pattern1 = g_strdup_printf("%s=", variable_name);
-        gchar *pattern2 = g_strdup_printf("export %s=", variable_name);
-        
-        // Buscar la variable (con o sin export)
-        if (g_str_has_prefix(line, pattern1) || g_str_has_prefix(line, pattern2)) {
-            gchar *equals_pos = strchr(line, '=');
-            if (equals_pos) {
-                equals_pos++; // Saltar el '='
-                
-                // Remover comillas y espacios
-                gchar *value = g_strstrip(equals_pos);
-                if (value[0] == '"' && value[strlen(value)-1] == '"') {
-                    value[strlen(value)-1] = '\0';
-                    value++;
-                }
-                
-                result = g_strdup(value);
-                g_free(pattern1);
-                g_free(pattern2);
-                break;
-            }
+
+    if (!g_page7_vars_cache) {
+        g_page7_vars_cache = vars_load_all();
+        if (!g_page7_vars_cache) {
+            LOG_WARNING("No se pudo abrir el archivo variables.sh");
+            return NULL;
         }
-        
-        g_free(pattern1);
-        g_free(pattern2);
+        if (g_page7_vars_cache_idle_id == 0)
+            g_page7_vars_cache_idle_id = g_idle_add(page7_drop_vars_cache, NULL);
     }
-    
-    fclose(file);
-    g_free(file_path);
-    
-    return result;
+
+    return g_strdup(g_hash_table_lookup(g_page7_vars_cache, variable_name));
 }
 
 // Función para obtener el tamaño del disco
 gchar* page7_get_disk_size(const gchar* disk_path)
 {
-    if (!disk_path) return NULL;
-    
-    // Comando para obtener el tamaño del disco
-    gchar *command = g_strdup_printf("lsblk -b -d -n -o SIZE %s 2>/dev/null", disk_path);
-    
-    FILE *pipe = popen(command, "r");
-    if (!pipe) {
-        g_free(command);
-        return NULL;
-    }
-    
-    gchar buffer[256];
+    if (!disk_path || !*disk_path) return NULL;
+
+    // Leer el tamaño (en sectores de 512 bytes) desde sysfs: no lanza ningún
+    // proceso ni pasa la ruta por una shell.
+    gchar *name = g_path_get_basename(disk_path);
+    gchar *sys_path = g_strdup_printf("/sys/class/block/%s/size", name);
+    gchar *contents = NULL;
     gchar *result = NULL;
-    
-    if (fgets(buffer, sizeof(buffer), pipe)) {
-        guint64 size_bytes = g_ascii_strtoull(g_strstrip(buffer), NULL, 10);
+
+    if (g_file_get_contents(sys_path, &contents, NULL, NULL)) {
+        guint64 size_bytes = g_ascii_strtoull(contents, NULL, 10) * 512ULL;
         
         // Convertir a unidades legibles
         if (size_bytes >= (1024ULL * 1024 * 1024 * 1024)) {
@@ -839,13 +986,14 @@ gchar* page7_get_disk_size(const gchar* disk_path)
         } else if (size_bytes >= (1024ULL * 1024)) {
             result = g_strdup_printf("%.1f MB", (double)size_bytes / (1024.0 * 1024));
         } else {
-            result = g_strdup_printf("%lu B", size_bytes);
+            result = g_strdup_printf("%" G_GUINT64_FORMAT " B", size_bytes);
         }
     }
     
-    pclose(pipe);
-    g_free(command);
-    
+    g_free(contents);
+    g_free(sys_path);
+    g_free(name);
+
     return result;
 }
 
@@ -1213,26 +1361,27 @@ void page7_update_language(void)
         adw_status_page_set_description(g_page7_data->status_page,
             i18n_t("Revisa tu configuración antes de continuar con la instalación."));
     }
-    if (g_page7_data->group_sistema_local)
-        adw_preferences_group_set_title(g_page7_data->group_sistema_local,
+    // Sistema Local y Disco ya no llevan título de grupo: lo muestra su desplegable
+    if (g_page7_data->sistema_local_expander)
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->sistema_local_expander),
             i18n_t("Sistema Local"));
-    if (g_page7_data->group_disco)
-        adw_preferences_group_set_title(g_page7_data->group_disco,
-            i18n_t("Selección de Disco"));
-    if (g_page7_data->group_usuario)
-        adw_preferences_group_set_title(g_page7_data->group_usuario,
+    if (g_page7_data->usuario_expander)
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->usuario_expander),
             i18n_t("Usuario"));
-    if (g_page7_data->group_personalizacion)
-        adw_preferences_group_set_title(g_page7_data->group_personalizacion,
+    if (g_page7_data->personalizacion_expander)
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->personalizacion_expander),
             i18n_t("Personalización"));
-    if (g_page7_data->group_sistema)
-        adw_preferences_group_set_title(g_page7_data->group_sistema,
+    if (g_page7_data->sistema_expander)
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->sistema_expander),
             i18n_t("Sistema"));
 
     /* Row titles */
     if (g_page7_data->teclado_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->teclado_row),
-            i18n_t("Teclado"));
+            i18n_t("Idioma del teclado"));
+    if (g_page7_data->teclado_tty_row)
+        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->teclado_tty_row),
+            i18n_t("Teclado en terminal"));
     if (g_page7_data->zona_horaria_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->zona_horaria_row),
             i18n_t("Zona Horaria"));
@@ -1240,11 +1389,13 @@ void page7_update_language(void)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->ubicacion_row),
             i18n_t("Ubicación"));
     if (g_page7_data->disco_seleccionado_row)
+    {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->disco_seleccionado_row),
-            i18n_t("Disco"));
-    if (g_page7_data->firmware_row)
-        adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->firmware_row),
-            i18n_t("Tipo de Firmware"));
+            i18n_t("Selección de Disco"));
+        // Los textos de la vista previa también se traducen
+        g_autofree gchar *disk = vars_get("SELECTED_DISK");
+        disk_preview_update(g_page7_data->disk_preview, disk);
+    }
     if (g_page7_data->particionado_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->particionado_row),
             i18n_t("Tipo de Particionado"));
@@ -1257,6 +1408,26 @@ void page7_update_language(void)
     if (g_page7_data->kernel_row)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->kernel_row),
             i18n_t("Kernel"));
+    {
+        const struct { gpointer row; const char *title; } extra_rows[] = {
+            { g_page7_data->extras_expander,       "Extras" },
+            { g_page7_data->extras_bootloader_row, "Bootloader" },
+            { g_page7_data->extras_shell_row,      "Shell del sistema" },
+            { g_page7_data->extras_dm_row,         "Gestor de inicio" },
+            { g_page7_data->extras_tools_row,      "Herramientas" },
+            { g_page7_data->repositorios_row,      "Repositorios" },
+        };
+        for (guint i = 0; i < G_N_ELEMENTS(extra_rows); i++)
+            if (extra_rows[i].row)
+                adw_preferences_row_set_title(ADW_PREFERENCES_ROW(extra_rows[i].row),
+                                              i18n_t(extra_rows[i].title));
+        if (g_page7_data->edit_extras_button)
+            gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->edit_extras_button),
+                                        i18n_t("Configurar extras"));
+        if (g_page7_data->edit_repositorios_button)
+            gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->edit_repositorios_button),
+                                        i18n_t("Configurar repositorios"));
+    }
     if (g_page7_data->drivers_expander)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->drivers_expander),
             i18n_t("Drivers"));
@@ -1282,8 +1453,15 @@ void page7_update_language(void)
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(g_page7_data->programas_extras_row),
             i18n_t("Programas Extras"));
     if (g_page7_data->install_button) {
-        gtk_button_set_label(g_page7_data->install_button,
-            i18n_t("Instalar Sistema"));
+        // Conservar el AdwButtonContent (icono + texto): gtk_button_set_label
+        // lo sustituiría por una etiqueta simple.
+        GtkWidget *install_child = gtk_button_get_child(g_page7_data->install_button);
+        if (ADW_IS_BUTTON_CONTENT(install_child))
+            adw_button_content_set_label(ADW_BUTTON_CONTENT(install_child),
+                                         i18n_t("Instalar Sistema"));
+        else
+            gtk_button_set_label(g_page7_data->install_button,
+                i18n_t("Instalar Sistema"));
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->install_button),
             i18n_t("Iniciar instalación del sistema"));
     }
@@ -1292,18 +1470,15 @@ void page7_update_language(void)
     if (g_page7_data->edit_teclado_button)
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->edit_teclado_button),
             i18n_t("Editar configuración del teclado"));
+    if (g_page7_data->edit_teclado_tty_button)
+        gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->edit_teclado_tty_button),
+            i18n_t("Editar configuración del teclado"));
     if (g_page7_data->edit_zona_horaria_button)
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->edit_zona_horaria_button),
             i18n_t("Editar zona horaria"));
     if (g_page7_data->edit_ubicacion_button)
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->edit_ubicacion_button),
             i18n_t("Editar ubicación e idioma"));
-    if (g_page7_data->edit_disco_seleccionado_button)
-        gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->edit_disco_seleccionado_button),
-            i18n_t("Cambiar disco seleccionado"));
-    if (g_page7_data->edit_firmware_button)
-        gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->edit_firmware_button),
-            i18n_t("Información del firmware"));
     if (g_page7_data->edit_particionado_button)
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page7_data->edit_particionado_button),
             i18n_t("Cambiar tipo de particionado"));

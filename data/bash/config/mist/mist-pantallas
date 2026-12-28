@@ -1,0 +1,68 @@
+#!/bin/sh
+# ================================================================================================
+# mist-pantallas — Resolución, escala y posición de los monitores en Mist
+# ================================================================================================
+# Lo instala Arcris en /usr/local/bin; en el menú aparece como «Pantallas».
+#
+#   mist-pantallas             abre la ventana para cambiar las pantallas y, al
+#                              cerrarla, guarda cómo quedaron (si se cambió algo)
+#   mist-pantallas --guardar   guarda cómo están ahora mismo
+#   mist-pantallas --ver       muestra lo guardado
+#   mist-pantallas --olvidar   borra lo guardado: Mist vuelve a elegir solo
+#
+# La ventana es «wdisplays»: se arrastran los monitores, se elige resolución,
+# frecuencia, escala y giro, y se pulsa «Apply». wdisplays cambia las pantallas
+# al momento pero no recuerda nada: al reiniciar se perdería. Por eso este
+# script apunta el resultado en ~/.config/mist/outputs, que es el archivo que
+# mist-comp lee al arrancar. Una línea por monitor:
+#
+#   NOMBRE X Y scale ESCALA mode ANCHOxALTO@Hz [transform GIRO]
+#
+# (Una línea «output …» en ~/.config/mist/comp.conf manda sobre este archivo.)
+#
+# Sin nada guardado, Mist usa la resolución preferida de cada monitor: la nativa
+# en un equipo real y, en una máquina virtual, la del tamaño de su ventana al
+# iniciar sesión. Por eso solo se guarda cuando de verdad se cambió algo: guardar
+# siempre dejaría fija una resolución que nadie eligió.
+ARCHIVO="${XDG_CONFIG_HOME:-$HOME/.config}/mist/outputs"
+
+# Escribe cómo están ahora los monitores encendidos, una línea por cada uno.
+# wlr-randr los describe en JSON y jq arma las líneas.
+describir() {
+    command -v wlr-randr >/dev/null && command -v jq >/dev/null || {
+        echo "mist-pantallas: hacen falta wlr-randr y jq" >&2
+        return 1
+    }
+    wlr-randr --json | jq -r '
+        .[] | select(.enabled) |
+        (.modes[] | select(.current)) as $m |
+        "\(.name) \(.position.x) \(.position.y) scale \(.scale) mode \($m.width)x\($m.height)@\($m.refresh)"
+        + (if (.transform // "normal") == "normal" then "" else " transform \(.transform)" end)
+    '
+}
+
+# guardar LÍNEAS: las apunta en el archivo que lee mist-comp
+guardar() {
+    [ -n "$1" ] || { echo "mist-pantallas: no hay ningún monitor encendido que guardar" >&2; return 1; }
+    mkdir -p "$(dirname "$ARCHIVO")"
+    {
+        echo "# Monitores de Mist. Lo escribe «Pantallas» (mist-pantallas); se puede editar a mano."
+        echo "# NOMBRE X Y scale ESCALA mode ANCHOxALTO@Hz [transform GIRO]"
+        echo "$1"
+    } > "$ARCHIVO"
+}
+
+case "${1:-}" in
+    --guardar) lineas=$(describir) && guardar "$lineas" && cat "$ARCHIVO" ;;
+    --ver)     cat "$ARCHIVO" 2>/dev/null || echo "Todavía no hay nada guardado ($ARCHIVO)" ;;
+    --olvidar) rm -f "$ARCHIVO" && echo "Borrado: Mist elegirá la resolución al iniciar sesión" ;;
+    "")
+        command -v wdisplays >/dev/null || { echo "mist-pantallas: falta el programa wdisplays" >&2; exit 1; }
+        antes=$(describir)
+        wdisplays
+        despues=$(describir) || exit 1
+        # Abrir la ventana y cerrarla sin tocar nada no guarda nada
+        [ "$antes" = "$despues" ] || guardar "$despues"
+        ;;
+    *) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

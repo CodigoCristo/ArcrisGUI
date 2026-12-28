@@ -25,6 +25,10 @@ typedef struct _WindowAppsData {
 
     // Elementos de búsqueda
     GtkSearchEntry *search_entry;
+    GtkLabel *packages_title_label;
+    GtkButton *clear_selection_button;
+    GtkLabel *apps_count_label;   // "3 apps elegidas"
+    GPtrArray *app_checks;        // todas las casillas de aplicaciones
 
     // Expanderes para categorías
     AdwExpanderRow *browsers_expander;

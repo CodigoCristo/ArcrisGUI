@@ -7,56 +7,37 @@ static WindowDiskData *g_window_disk = NULL;
 
 /* ── helpers ────────────────────────────────────────────────────────────── */
 
-/* Lee el valor de una variable del archivo variables.sh.
- * Retorna cadena recién allocada o NULL si no existe. */
+/* TRUE mientras window_disk_load_from_variables aplica valores a los widgets:
+ * los handlers no deben guardar un estado a medio cargar. */
+static gboolean g_disk_loading = FALSE;
+
+/* Guardado diferido (slider y contraseña): id del timeout pendiente */
+static guint g_disk_save_timeout_id = 0;
+
+/* Lee el valor de una variable del archivo variables.sh (ya sin comillas ni
+ * escapes de bash). Retorna cadena recién allocada o NULL si no existe. */
 static gchar *disk_read_var(const gchar *name)
 {
-    gchar *content = NULL;
-    if (!g_file_get_contents(VARIABLES_FILE_PATH, &content, NULL, NULL))
-        return NULL;
-
-    gchar **lines = g_strsplit(content, "\n", -1);
-    g_free(content);
-
-    gsize needle_len = strlen(name);
-    gchar *result = NULL;
-
-    for (int i = 0; lines[i]; i++) {
-        if (g_str_has_prefix(lines[i], name) && lines[i][needle_len] == '=') {
-            const gchar *val = lines[i] + needle_len + 1;
-            if (val[0] == '"') {
-                gchar *tmp = g_strdup(val + 1);
-                gsize len = strlen(tmp);
-                if (len > 0 && tmp[len - 1] == '"')
-                    tmp[len - 1] = '\0';
-                result = tmp;
-            } else {
-                result = g_strdup(val);
-            }
-            break;
-        }
-    }
-
-    g_strfreev(lines);
-    return result;
+    return vars_get(name);
 }
 
-/* Obtiene el tamaño del disco en bytes usando lsblk */
+/* Obtiene el tamaño del disco en bytes desde sysfs (sectores de 512 bytes),
+ * sin lanzar ningún proceso. */
 static guint64 disk_get_size_bytes(const gchar *disk_path)
 {
     if (!disk_path || disk_path[0] == '\0') return 0;
 
-    gchar *command = g_strdup_printf("lsblk -b -d -n -o SIZE %s", disk_path);
-    gchar *output = NULL;
+    gchar *name = g_path_get_basename(disk_path);
+    gchar *sys_path = g_strdup_printf("/sys/class/block/%s/size", name);
+    gchar *contents = NULL;
     guint64 result = 0;
 
-    if (g_spawn_command_line_sync(command, &output, NULL, NULL, NULL) && output) {
-        g_strstrip(output);
-        result = g_ascii_strtoull(output, NULL, 10);
-        g_free(output);
-    }
+    if (g_file_get_contents(sys_path, &contents, NULL, NULL))
+        result = g_ascii_strtoull(contents, NULL, 10) * 512ULL;
 
-    g_free(command);
+    g_free(contents);
+    g_free(sys_path);
+    g_free(name);
     return result;
 }
 
@@ -386,8 +367,16 @@ void window_disk_load_from_variables(WindowDiskData *data)
 {
     if (!data || !data->is_initialized) return;
 
+    /* Una sola lectura del archivo para todas las variables */
+    GHashTable *vars = vars_load_all();
+    if (!vars) return;
+
+    /* Los set_active/set_value de abajo disparan los handlers de la ventana;
+     * mientras se carga no deben reescribir variables.sh. */
+    g_disk_loading = TRUE;
+
     /* Sistema de archivos */
-    gchar *fs = disk_read_var("FILESYSTEM_TYPE");
+    const gchar *fs = g_hash_table_lookup(vars, "FILESYSTEM_TYPE");
     if (fs) {
         if (g_strcmp0(fs, "btrfs") == 0 && data->btrfs_radio)
             gtk_check_button_set_active(data->btrfs_radio, TRUE);
@@ -395,15 +384,13 @@ void window_disk_load_from_variables(WindowDiskData *data)
             gtk_check_button_set_active(data->xfs_radio, TRUE);
         else if (data->ext4_radio)
             gtk_check_button_set_active(data->ext4_radio, TRUE);
-        g_free(fs);
     }
 
     /* Aplicar restricciones de home según filesystem cargado */
     update_filesystem_home_constraints(data);
 
-    /* Directorio personal — el signal toggled dispara update_home_partition_sensitivity
-     * que ya calcula el tamaño del disco y configura el slider correctamente */
-    gchar *home = disk_read_var("HOME_PARTITION");
+    /* Directorio personal */
+    const gchar *home = g_hash_table_lookup(vars, "HOME_PARTITION");
     gboolean loaded_partition = FALSE;
     if (home) {
         if (g_strcmp0(home, "subvolume") == 0 && data->home_subvolume_radio)
@@ -413,27 +400,10 @@ void window_disk_load_from_variables(WindowDiskData *data)
             loaded_partition = TRUE;
         } else if (data->home_no_radio)
             gtk_check_button_set_active(data->home_no_radio, TRUE);
-        g_free(home);
-    }
-
-    /* Tamaño raíz — solo aplicar si el modo es partición, disk_total_gb ya fue
-     * calculado por el signal, y el valor guardado cabe en el rango real del disco */
-    if (loaded_partition && data->root_size_scale && data->disk_total_gb > 0) {
-        gchar *root_size = disk_read_var("ROOT_SIZE");
-        if (root_size) {
-            int val = atoi(root_size);
-            int min_root = (data->disk_total_gb <= 30) ? (int)(data->disk_total_gb / 2) : 30;
-            int max_root = (int)(data->disk_total_gb - 1);
-            if (val >= min_root && val <= max_root) {
-                gtk_range_set_value(GTK_RANGE(data->root_size_scale), (gdouble)val);
-                update_root_size_labels(data, val);
-            }
-            g_free(root_size);
-        }
     }
 
     /* Tipo de swap */
-    gchar *swap = disk_read_var("SWAP_TYPE");
+    const gchar *swap = g_hash_table_lookup(vars, "SWAP_TYPE");
     if (swap) {
         if (g_strcmp0(swap, "half") == 0 && data->swap_half_radio)
             gtk_check_button_set_active(data->swap_half_radio, TRUE);
@@ -445,11 +415,10 @@ void window_disk_load_from_variables(WindowDiskData *data)
             gtk_check_button_set_active(data->swap_disabled_radio, TRUE);
         else if (data->swap_none_radio)
             gtk_check_button_set_active(data->swap_none_radio, TRUE);
-        g_free(swap);
     }
 
     /* Tamaño swap personalizado */
-    gchar *swap_custom = disk_read_var("SWAP_CUSTOM_SIZE");
+    const gchar *swap_custom = g_hash_table_lookup(vars, "SWAP_CUSTOM_SIZE");
     if (swap_custom && data->swap_size_label) {
         int val = atoi(swap_custom);
         if (val < 1) val = 1;
@@ -457,13 +426,11 @@ void window_disk_load_from_variables(WindowDiskData *data)
         gchar *text = g_strdup_printf("%d GB", val);
         gtk_label_set_text(data->swap_size_label, text);
         g_free(text);
-        g_free(swap_custom);
     }
 
     /* Cifrado */
-    gchar *enc = disk_read_var("ENCRYPTION");
-    gboolean enc_active = (g_strcmp0(enc, "true") == 0);
-    g_free(enc);
+    gboolean enc_active =
+        (g_strcmp0(g_hash_table_lookup(vars, "ENCRYPTION"), "true") == 0);
     if (data->encryption_switch)
         gtk_switch_set_active(data->encryption_switch, enc_active);
     if (data->encryption_expander) {
@@ -472,18 +439,36 @@ void window_disk_load_from_variables(WindowDiskData *data)
             adw_expander_row_set_expanded(data->encryption_expander, FALSE);
     }
     if (enc_active) {
-        gchar *key = disk_read_var("ENCRYPTION_KEY");
+        const gchar *key = g_hash_table_lookup(vars, "ENCRYPTION_KEY");
         if (key && data->encryption_password_entry) {
             gtk_editable_set_text(GTK_EDITABLE(data->encryption_password_entry), key);
             if (data->encryption_confirm_entry)
                 gtk_editable_set_text(GTK_EDITABLE(data->encryption_confirm_entry), key);
         }
-        g_free(key);
     }
 
     update_home_partition_sensitivity(data);
     update_swap_custom_sensitivity(data);
     update_encryption_sensitivity(data);
+
+    /* Tamaño raíz: se restaura AL FINAL. update_home_partition_sensitivity()
+     * coloca el slider en su valor por defecto, y antes eso pisaba el
+     * ROOT_SIZE guardado cada vez que se reabría la ventana. */
+    if (loaded_partition && data->root_size_scale && data->disk_total_gb > 0) {
+        const gchar *root_size = g_hash_table_lookup(vars, "ROOT_SIZE");
+        if (root_size) {
+            int val = atoi(root_size);
+            int min_root = (data->disk_total_gb <= 30) ? (int)(data->disk_total_gb / 2) : 30;
+            int max_root = (int)(data->disk_total_gb - 1);
+            if (val >= min_root && val <= max_root) {
+                gtk_range_set_value(GTK_RANGE(data->root_size_scale), (gdouble)val);
+                update_root_size_labels(data, val);
+            }
+        }
+    }
+
+    g_disk_loading = FALSE;
+    g_hash_table_unref(vars);
 }
 
 /* ── guardar en variables.sh ─────────────────────────────────────────────── */
@@ -510,9 +495,36 @@ static void apply_disk_save(GString *content, gpointer user_data)
     vars_upsert(content, "ENCRYPTION_KEY",   ctx->encryption_key);
 }
 
+/* Guardado diferido: agrupa ráfagas de cambios (arrastrar el slider, teclear
+ * la contraseña) en una sola escritura de variables.sh. */
+static gboolean disk_save_timeout_cb(gpointer user_data)
+{
+    g_disk_save_timeout_id = 0;
+    window_disk_save_to_variables(user_data);
+    return G_SOURCE_REMOVE;
+}
+
+static void window_disk_schedule_save(WindowDiskData *data)
+{
+    if (!data || g_disk_loading) return;
+
+    if (g_disk_save_timeout_id > 0)
+        g_source_remove(g_disk_save_timeout_id);
+    g_disk_save_timeout_id = g_timeout_add(250, disk_save_timeout_cb, data);
+}
+
 gboolean window_disk_save_to_variables(WindowDiskData *data)
 {
     if (!data) return FALSE;
+
+    /* Durante la carga no se guarda (el archivo es la fuente de los datos) */
+    if (g_disk_loading) return TRUE;
+
+    /* Este guardado deja obsoleto cualquier guardado diferido pendiente */
+    if (g_disk_save_timeout_id > 0) {
+        g_source_remove(g_disk_save_timeout_id);
+        g_disk_save_timeout_id = 0;
+    }
 
     DiskSaveCtx ctx;
 
@@ -551,7 +563,7 @@ gboolean window_disk_save_to_variables(WindowDiskData *data)
         ctx.swap = "zram";
 
     /* Swap custom size — guardar solo el número, sin " GB" */
-    static gchar swap_custom_buf[8];
+    gchar swap_custom_buf[8];
     int swap_val = 1;
     if (data->swap_size_label)
         swap_val = atoi(gtk_label_get_text(data->swap_size_label));
@@ -691,7 +703,10 @@ void on_disk_save_button_clicked(GtkButton *button, gpointer user_data)
 
 void on_disk_filesystem_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 {
-    (void)radio;
+    /* Al cambiar de opción "toggled" llega dos veces (la que se desactiva y
+     * la que se activa): basta con procesar la segunda. */
+    if (!gtk_check_button_get_active(radio)) return;
+
     WindowDiskData *data = user_data;
     update_filesystem_home_constraints(data);
     window_disk_save_to_variables(data);
@@ -699,7 +714,10 @@ void on_disk_filesystem_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 
 void on_disk_home_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 {
-    (void)radio;
+    /* Al cambiar de opción "toggled" llega dos veces (la que se desactiva y
+     * la que se activa): basta con procesar la segunda. */
+    if (!gtk_check_button_get_active(radio)) return;
+
     WindowDiskData *data = user_data;
     update_home_partition_sensitivity(data);
     window_disk_save_to_variables(data);
@@ -707,7 +725,10 @@ void on_disk_home_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 
 void on_disk_swap_radio_toggled(GtkCheckButton *radio, gpointer user_data)
 {
-    (void)radio;
+    /* Al cambiar de opción "toggled" llega dos veces (la que se desactiva y
+     * la que se activa): basta con procesar la segunda. */
+    if (!gtk_check_button_get_active(radio)) return;
+
     WindowDiskData *data = user_data;
     update_swap_custom_sensitivity(data);
     window_disk_save_to_variables(data);
@@ -717,7 +738,7 @@ void on_disk_root_scale_value_changed(GtkRange *range, gpointer user_data)
 {
     WindowDiskData *data = user_data;
     update_root_size_labels(data, (int)gtk_range_get_value(range));
-    window_disk_save_to_variables(data);
+    window_disk_schedule_save(data);
 }
 
 /* ── Validación de cifrado ───────────────────────────────────────────────── */
@@ -733,7 +754,8 @@ static gboolean encryption_is_valid(WindowDiskData *data)
     const gchar *confirm = data->encryption_confirm_entry
         ? gtk_editable_get_text(GTK_EDITABLE(data->encryption_confirm_entry)) : "";
 
-    gsize len = strlen(pass);
+    /* Contar caracteres, no bytes: "ñ" o "é" ocupan 2 bytes en UTF-8 */
+    glong len = g_utf8_strlen(pass, -1);
     return (len >= 3 && len <= 15 && g_strcmp0(pass, confirm) == 0);
 }
 
@@ -764,7 +786,7 @@ static void update_encryption_sensitivity(WindowDiskData *data)
     const gchar *confirm = data->encryption_confirm_entry
         ? gtk_editable_get_text(GTK_EDITABLE(data->encryption_confirm_entry)) : "";
 
-    gsize len          = strlen(pass);
+    glong len          = g_utf8_strlen(pass, -1);
     gboolean empty     = (len == 0);
     gboolean too_short = (len > 0 && len < 3);
     gboolean too_long  = (len > 15);
@@ -772,7 +794,7 @@ static void update_encryption_sensitivity(WindowDiskData *data)
     gboolean valid     = (!empty && !too_short && !too_long && !mismatch);
 
     if (valid)
-        window_disk_save_to_variables(data);
+        window_disk_schedule_save(data);
 
     if (data->encryption_error_row) {
         const gchar *msg = NULL;

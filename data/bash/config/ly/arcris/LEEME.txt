@@ -1,0 +1,31 @@
+Tema de Arcris para Ly (https://codeberg.org/fairyglade/ly), versión 1.4
+
+Ly dibuja en la consola de texto y no puede poner una imagen de fondo. Este
+tema pone el dibujo de backgroundarch.jpg, hecho con caracteres de colores, en
+la esquina de abajo a la derecha, sobre el mismo gris de la imagen.
+
+  fondo-124.dur   124 columnas x 57 filas
+  fondo-88.dur   88 columnas x 40 filas
+  fondo-64.dur   64 columnas x 29 filas
+  fondo-56.dur   56 columnas x 26 filas
+  fondo-48.dur   48 columnas x 22 filas
+  variantes.conf      lo anterior, para el instalador
+  inicio.sh           pone en la consola los colores exactos de la imagen
+  entrar.sh           devuelve la consola a sus colores al iniciar sesión
+  ajustes.conf        las líneas de /etc/ly/config.ini que cambia el tema
+
+El instalador elige el dibujo según la consola del equipo (su ancho y alto en
+píxeles entre 8 y 16, que es lo que mide la letra lat9w-16 que pone) y lo copia
+como /etc/ly/arcris/fondo.dur. Si ninguno cabe sin tocar el cuadro de Ly, deja
+los colores sin dibujo.
+
+Para cambiar de tamaño a mano: copia otro fondo-<ancho>.dur como fondo.dur.
+
+Los archivos .dur están hechos para Ly: usan sus números de color. El dibujo
+tiene el logo de Arch, el comecocos, el fantasma y 9 marcianos.
+
+Para volver al aspecto de serie de Ly:
+  cp /etc/ly/config.ini.antes-de-arcris /etc/ly/config.ini
+
+Todo se genera con tools/ly-tema/generar.py a partir de data/img/backgroundarch.jpg.
+«Arch Linux» y su logo son marcas del proyecto Arch Linux.

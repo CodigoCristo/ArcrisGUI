@@ -8,6 +8,15 @@
 #include <sys/types.h>
 #include <time.h>
 #include <gio/gio.h>
+#include "log_viewer.h"
+
+// g_application_quit devuelve void: no puede usarse directamente como
+// GSourceFunc (valor de retorno indefinido).
+static gboolean page9_quit_application_cb(gpointer user_data)
+{
+    g_application_quit(G_APPLICATION(user_data));
+    return G_SOURCE_REMOVE;
+}
 
 // Variable global para datos de la página 9
 static Page9Data *g_page9_data = NULL;
@@ -62,6 +71,7 @@ void page9_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
     g_page9_data->shutdown_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "shutdown_button"));
     g_page9_data->restart_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "restart_button"));
     g_page9_data->exit_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "exit_button"));
+    g_page9_data->log_button = GTK_BUTTON(gtk_builder_get_object(page_builder, "log_button"));
     
     LOG_INFO("DEBUG: Widgets obtenidos - success_icon=%p, completion_message=%p, shutdown_button=%p, restart_button=%p, exit_button=%p",
              g_page9_data->success_icon, g_page9_data->completion_message, 
@@ -108,6 +118,9 @@ void page9_init(GtkBuilder *builder, AdwCarousel *carousel, GtkRevealer *reveale
                      G_CALLBACK(on_restart_button_clicked), g_page9_data);
     g_signal_connect(g_page9_data->exit_button, "clicked", 
                      G_CALLBACK(on_exit_button_clicked), g_page9_data);
+    if (g_page9_data->log_button)
+        g_signal_connect(g_page9_data->log_button, "clicked",
+                         G_CALLBACK(on_log_button_clicked), g_page9_data);
     
     // Marcar como inicializada
     g_page9_data->is_initialized = TRUE;
@@ -310,6 +323,14 @@ void on_restart_button_clicked(GtkButton *button, gpointer user_data)
 }
 
 // Callback del botón salir
+// "Ver registro": abre el visor del registro de la instalación, con buscador
+// (src/log_viewer.c).
+void on_log_button_clicked(GtkButton *button, gpointer user_data)
+{
+    (void)user_data;
+    log_viewer_present(GTK_WIDGET(button));
+}
+
 void on_exit_button_clicked(GtkButton *button, gpointer user_data)
 {
     LOG_INFO("Botón 'Salir' presionado");
@@ -413,11 +434,9 @@ void page9_execute_shutdown(void)
     
     // Sincronizar discos antes del apagado
     LOG_INFO("Sincronizando discos...");
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-result"
-    system("sync");
-#pragma GCC diagnostic pop
-    sleep(1);
+    // sync() no retorna hasta haber volcado los datos: no hace falta lanzar
+    // una shell ni esperar un segundo extra.
+    sync();
     
     // Intentar varios métodos de apagado
     LOG_INFO("Intentando apagado con systemctl...");
@@ -436,16 +455,16 @@ void page9_execute_shutdown(void)
                 
                 // Mostrar diálogo de error usando AdwAlertDialog
                 AdwAlertDialog *error_dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-                    "Error al apagar el sistema",
-                    "No se pudo ejecutar el comando de apagado automático.\n\n"
-                    "Por favor:\n"
-                    "1. Cierre todas las aplicaciones\n"
-                    "2. Abra una terminal como root\n"
-                    "3. Ejecute: systemctl poweroff\n\n"
-                    "O use el botón de apagado físico del equipo."
+                    i18n_t("Error al apagar el sistema"),
+                    i18n_t("No se pudo ejecutar el comando de apagado automático.\n\n"
+                           "Por favor:\n"
+                           "1. Cierre todas las aplicaciones\n"
+                           "2. Abra una terminal como root\n"
+                           "3. Ejecute: systemctl poweroff\n\n"
+                           "O use el botón de apagado físico del equipo.")
                 ));
                 
-                adw_alert_dialog_add_response(error_dialog, "ok", "Entendido");
+                adw_alert_dialog_add_response(error_dialog, "ok", i18n_t("Entendido"));
                 adw_alert_dialog_set_response_appearance(error_dialog, "ok", ADW_RESPONSE_SUGGESTED);
                 
                 // Obtener la ventana principal para mostrar el diálogo
@@ -470,11 +489,9 @@ void page9_execute_restart(void)
     
     // Sincronizar discos antes del reinicio
     LOG_INFO("Sincronizando discos...");
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-result"
-    system("sync");
-#pragma GCC diagnostic pop
-    sleep(1);
+    // sync() no retorna hasta haber volcado los datos: no hace falta lanzar
+    // una shell ni esperar un segundo extra.
+    sync();
     
     // Intentar varios métodos de reinicio
     LOG_INFO("Intentando reinicio con systemctl...");
@@ -493,16 +510,16 @@ void page9_execute_restart(void)
                 
                 // Mostrar diálogo de error usando AdwAlertDialog
                 AdwAlertDialog *error_dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-                    "Error al reiniciar el sistema",
-                    "No se pudo ejecutar el comando de reinicio automático.\n\n"
-                    "Por favor:\n"
-                    "1. Cierre todas las aplicaciones\n"
-                    "2. Abra una terminal como root\n"
-                    "3. Ejecute: systemctl reboot\n\n"
-                    "O use el botón de reinicio físico del equipo."
+                    i18n_t("Error al reiniciar el sistema"),
+                    i18n_t("No se pudo ejecutar el comando de reinicio automático.\n\n"
+                           "Por favor:\n"
+                           "1. Cierre todas las aplicaciones\n"
+                           "2. Abra una terminal como root\n"
+                           "3. Ejecute: systemctl reboot\n\n"
+                           "O use el botón de reinicio físico del equipo.")
                 ));
                 
-                adw_alert_dialog_add_response(error_dialog, "ok", "Entendido");
+                adw_alert_dialog_add_response(error_dialog, "ok", i18n_t("Entendido"));
                 adw_alert_dialog_set_response_appearance(error_dialog, "ok", ADW_RESPONSE_SUGGESTED);
                 
                 // Obtener la ventana principal para mostrar el diálogo
@@ -550,7 +567,7 @@ void page9_execute_exit(void)
         // Intentar cerrar la aplicación de forma elegante
         if (G_IS_APPLICATION(app)) {
             // Usar g_timeout_add para permitir que el diálogo se cierre primero
-            g_timeout_add(100, (GSourceFunc)g_application_quit, app);
+            g_timeout_add(100, page9_quit_application_cb, app);
         } else {
             LOG_WARNING("No se pudo obtener la aplicación, forzando salida...");
             exit(0);
@@ -660,14 +677,20 @@ gboolean page9_check_critical_processes(void)
         NULL
     };
     
-    for (int i = 0; critical_processes[i] != NULL; i++) {
-        char command[256];
-        snprintf(command, sizeof(command), "pgrep %s > /dev/null 2>&1", critical_processes[i]);
-        
-        if (system(command) == 0) {
-            LOG_WARNING("Proceso crítico encontrado: %s", critical_processes[i]);
-            return TRUE; // Hay procesos críticos
-        }
+    // Una sola llamada a pgrep con todos los nombres (antes una por proceso)
+    gchar *pattern = g_strjoinv("|", (gchar **)critical_processes);
+    const gchar *argv[] = { "pgrep", pattern, NULL };
+    gint wait_status = -1;
+    gboolean spawned = g_spawn_sync(NULL, (gchar **)argv, NULL,
+                                    G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
+                                    G_SPAWN_STDERR_TO_DEV_NULL,
+                                    NULL, NULL, NULL, NULL, &wait_status, NULL);
+    g_free(pattern);
+
+    // pgrep devuelve 0 cuando encuentra al menos un proceso
+    if (spawned && g_spawn_check_wait_status(wait_status, NULL)) {
+        LOG_WARNING("Hay procesos críticos en ejecución");
+        return TRUE;
     }
     
     LOG_INFO("No se encontraron procesos críticos");
@@ -862,6 +885,12 @@ void page9_update_language(void)
             i18n_t("Salir"));
         gtk_widget_set_tooltip_text(GTK_WIDGET(g_page9_data->exit_button),
             i18n_t("Salir del instalador"));
+    }
+    if (g_page9_data->log_button) {
+        gtk_button_set_label(g_page9_data->log_button,
+            i18n_t("Ver registro"));
+        gtk_widget_set_tooltip_text(GTK_WIDGET(g_page9_data->log_button),
+            i18n_t("Ver el registro completo de la instalación"));
     }
     if (g_page9_data->info_label)
         gtk_label_set_text(g_page9_data->info_label,

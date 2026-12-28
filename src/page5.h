@@ -32,8 +32,10 @@ typedef enum {
 // Enumeración para gestores de ventanas
 typedef enum {
     WM_TYPE_HYPRLAND,
+    WM_TYPE_MIST,
     WM_TYPE_NIRI,
     WM_TYPE_SWAY,
+    WM_TYPE_MANGO,
     WM_TYPE_DWL,
     WM_TYPE_DWM,
     WM_TYPE_I3WM,

@@ -10,7 +10,6 @@
 static WindowAppsData *global_apps_data = NULL;
 
 // Constantes
-#define VARIABLES_FILE_PATH "./data/bash/variables.sh"
 
 WindowAppsData* window_apps_new(void)
 {
@@ -39,6 +38,7 @@ void window_apps_init(WindowAppsData *data)
     if (!gtk_builder_add_from_resource(data->builder, "/org/gtk/arcris/window_apps.ui", &error)) {
         LOG_ERROR("Error cargando UI de utilities apps: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
+        g_clear_object(&data->builder);
         return;
     }
 
@@ -75,6 +75,8 @@ void window_apps_cleanup(WindowAppsData *data)
         g_hash_table_destroy(data->selected_apps);
         data->selected_apps = NULL;
     }
+
+    g_clear_pointer(&data->app_checks, g_ptr_array_unref);
 
     if (data->builder) {
         g_object_unref(data->builder);
@@ -128,6 +130,69 @@ void window_apps_hide(WindowAppsData *data)
     LOG_INFO("Ventana de utilities apps ocultada");
 }
 
+/* Actualiza el contador con las casillas marcadas ahora mismo. */
+static void window_apps_update_count(WindowAppsData *data)
+{
+    if (!data || !data->apps_count_label || !data->app_checks) return;
+
+    guint count = 0;
+    for (guint i = 0; i < data->app_checks->len; i++)
+        if (gtk_check_button_get_active(g_ptr_array_index(data->app_checks, i)))
+            count++;
+
+    gchar *text = count == 1 ? g_strdup(i18n_t("1 app elegida"))
+                             : g_strdup_printf(i18n_t("%u apps elegidas"), count);
+    gtk_label_set_text(data->apps_count_label, text);
+    g_free(text);
+
+    // Sin nada marcado no hay nada que limpiar
+    if (data->clear_selection_button)
+        gtk_widget_set_sensitive(GTK_WIDGET(data->clear_selection_button), count > 0);
+}
+
+/* Desmarca todas las casillas. Como el resto de cambios de la ventana, no se
+ * guarda hasta pulsar Guardar. */
+static void on_clear_selection_clicked(GtkButton *button, gpointer user_data)
+{
+    WindowAppsData *data = user_data;
+    if (!data || !data->app_checks) return;
+
+    for (guint i = 0; i < data->app_checks->len; i++)
+        gtk_check_button_set_active(g_ptr_array_index(data->app_checks, i), FALSE);
+}
+
+static void on_app_check_toggled(GtkCheckButton *check, gpointer user_data)
+{
+    window_apps_update_count(user_data);
+}
+
+/* Localiza todas las casillas de la ventana y las vigila para el contador. */
+static void window_apps_setup_count(WindowAppsData *data)
+{
+    static gboolean css_installed = FALSE;
+    if (!css_installed) {
+        css_installed = TRUE;
+        GtkCssProvider *provider = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(provider,
+            ".apps-count-pill { padding: 4px 12px; border-radius: 999px;"
+            "  background-color: alpha(currentColor, 0.1); font-weight: bold; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+            GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(provider);
+    }
+
+    data->app_checks = g_ptr_array_new();
+    GSList *objects = gtk_builder_get_objects(data->builder);
+    for (GSList *l = objects; l != NULL; l = l->next) {
+        if (!GTK_IS_CHECK_BUTTON(l->data)) continue;
+        g_ptr_array_add(data->app_checks, l->data);
+        g_signal_connect(l->data, "toggled", G_CALLBACK(on_app_check_toggled), data);
+    }
+    g_slist_free(objects);
+
+    window_apps_update_count(data);
+}
+
 void window_apps_load_widgets_from_builder(WindowAppsData *data)
 {
     if (!data || !data->builder) return;
@@ -147,6 +212,13 @@ void window_apps_load_widgets_from_builder(WindowAppsData *data)
 
     // Cargar entrada de búsqueda
     data->search_entry = GTK_SEARCH_ENTRY(gtk_builder_get_object(data->builder, "searchApp"));
+    data->packages_title_label = GTK_LABEL(gtk_builder_get_object(data->builder, "packages_title_label"));
+    data->apps_count_label = GTK_LABEL(gtk_builder_get_object(data->builder, "apps_count_label"));
+    data->clear_selection_button = GTK_BUTTON(gtk_builder_get_object(data->builder, "clear_selection_button"));
+    if (data->clear_selection_button)
+        g_signal_connect(data->clear_selection_button, "clicked",
+                         G_CALLBACK(on_clear_selection_clicked), data);
+    window_apps_setup_count(data);
 
     // Cargar expanderes
     data->browsers_expander = ADW_EXPANDER_ROW(gtk_builder_get_object(data->builder, "browsers_expander"));
@@ -190,9 +262,16 @@ void window_apps_setup_search(WindowAppsData *data)
     LOG_INFO("Búsqueda de utilities apps configurada");
 }
 
+static gboolean on_apps_close_request(GtkWindow *window, gpointer user_data);
+
 void window_apps_connect_signals(WindowAppsData *data)
 {
     if (!data) return;
+
+    // Cerrar la ventana desde fuera (Alt+F4, gestor de ventanas) también guarda
+    if (data->window)
+        g_signal_connect(data->window, "close-request",
+                         G_CALLBACK(on_apps_close_request), data);
 
     // Conectar señales de botones
     if (data->close_button) {
@@ -327,7 +406,6 @@ void window_apps_connect_info_buttons(WindowAppsData *data)
         {"zsnes_info", "http://www.zsnes.com/"},
         {"ryujinx_info", "https://ryujinx.org/"},
         {"citron_info", "https://github.com/emuplace/citron"},
-        {"ryujinx_info", "https://ryujinx.app/"},
         {"dolphin_emu_info", "https://dolphin-emu.org/"},
         {"mesen2_info", "https://github.com/SourMesen/Mesen2"},
         {"fceux_info", "http://fceux.com/"},
@@ -471,8 +549,8 @@ void window_apps_filter_apps(WindowAppsData *data, const gchar *search_text)
         {"sublime_check", "sublime-text-4", "editor sublime text", "developers_expander"},
         {"emacs_check", "emacs", "editor emacs extensible", "developers_expander"},
         {"docker_check", "docker", "contenedores docker", "developers_expander"},
-        {"pycharm_check", "pycharm-community-edition-bin", "ide python pycharm", "developers_expander"},
-        {"intellij_check", "intellij-idea-community-edition-bin", "ide java intellij", "developers_expander"},
+        {"pycharm_check", "pycharm", "ide python pycharm", "developers_expander"},
+        {"intellij_check", "intellij-idea-oss", "ide java intellij", "developers_expander"},
         {"android_studio_check", "android-studio", "ide android studio google", "developers_expander"},
         {"netbeans_check", "netbeans", "ide netbeans apache", "developers_expander"},
 
@@ -501,10 +579,10 @@ void window_apps_filter_apps(WindowAppsData *data, const gchar *search_text)
         {"gnome_games_check", "gnome-games", "juegos gnome colección", "gamming_expander"},
         {"retroarch_check", "retroarch", "emulador frontend retro", "gamming_expander"},
         {"ppsspp_check", "ppsspp", "emulador playstation portable psp", "gamming_expander"},
-        {"duckstation_check", "duckstation-preview-latest-bin", "emulador playstation 1 ps1", "gamming_expander"},
+        {"duckstation_check", "duckstation-qt-bin", "emulador playstation 1 ps1", "gamming_expander"},
         {"pcsx2_check", "pcsx2-latest-bin", "emulador playstation 2 ps2", "gamming_expander"},
         {"rpcs3_check", "rpcs3-bin", "emulador playstation 3 ps3", "gamming_expander"},
-        {"shadps4_check", "shadps4-qtlauncher-bin", "emulador playstation 4 ps4", "gamming_expander"},
+        {"shadps4_check", "shadps4-bin", "emulador playstation 4 ps4", "gamming_expander"},
         {"snes9x_gtk_check", "snes9x-gtk", "emulador super nintendo snes", "gamming_expander"},
         {"zsnes_check", "zsnes", "emulador super nintendo clásico", "gamming_expander"},
         {"citron_check", "eden-bin", "emulador nintendo switch basado yuzu", "gamming_expander"},
@@ -545,6 +623,8 @@ void window_apps_filter_apps(WindowAppsData *data, const gchar *search_text)
         {"neovim_check", "neovim", "editor neovim vim", "other_expander"},
         {"timeshift_check", "timeshift", "backup timeshift sistema", "other_expander"},
         {"keepassxc_check", "keepassxc", "gestor contraseñas keepassxc", "other_expander"},
+        {"gparted_check", "gparted", "editor particiones gparted discos", "other_expander"},
+        {"gnome_disk_utility_check", "gnome-disk-utility", "discos gnome disk utility particiones", "other_expander"},
 
         {NULL, NULL, NULL, NULL} // Terminador
     };
@@ -644,11 +724,11 @@ void on_info_button_clicked(GtkButton *button, gpointer user_data)
             );
 
             AdwDialog *dialog = adw_alert_dialog_new(
-                "Error al abrir URL",
+                i18n_t("Error al abrir URL"),
                 message
             );
 
-            adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", "Aceptar");
+            adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", i18n_t("Aceptar"));
             adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "ok");
 
             adw_dialog_present(dialog, GTK_WIDGET(data->window));
@@ -680,9 +760,8 @@ gboolean window_apps_load_selected_apps_from_file(WindowAppsData *data)
 
     GError *error = NULL;
     gchar *content = NULL;
-    gsize length;
 
-    if (g_file_get_contents(VARIABLES_FILE_PATH, &content, &length, &error)) {
+    if (vars_read_text(&content)) {
         // Buscar la línea UTILITIES_APPS=
         gchar **lines = g_strsplit(content, "\n", -1);
 
@@ -740,9 +819,8 @@ gboolean window_apps_save_selected_apps_to_file(WindowAppsData *data)
     // Leer archivo variables.sh actual
     GError *error = NULL;
     gchar *content = NULL;
-    gsize length;
 
-    if (!g_file_get_contents(VARIABLES_FILE_PATH, &content, &length, &error)) {
+    if (!vars_read_text(&content)) {
         LOG_ERROR("No se pudo leer variables.sh: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
         return FALSE;
@@ -803,7 +881,7 @@ gboolean window_apps_save_selected_apps_to_file(WindowAppsData *data)
 
     // Guardar archivo actualizado
     vars_trim_trailing_newlines(new_content);
-    gboolean success = g_file_set_contents(VARIABLES_FILE_PATH, new_content->str, -1, &error);
+    gboolean success = vars_write_file(new_content->str, &error);
 
     if (success) {
         LOG_INFO("Utilities apps guardadas como array en variables.sh");
@@ -831,22 +909,35 @@ void window_apps_set_selected_apps(WindowAppsData *data, GHashTable *apps)
 {
     if (!data || !apps) return;
 
-    if (data->selected_apps) {
-        g_hash_table_destroy(data->selected_apps);
-    }
-
+    // Tomar la referencia nueva antes de soltar la antigua: si `apps` es la
+    // misma tabla, destruirla primero dejaba un puntero colgante.
+    GHashTable *old_apps = data->selected_apps;
     data->selected_apps = g_hash_table_ref(apps);
+    if (old_apps)
+        g_hash_table_unref(old_apps);
 }
 
 // Callbacks
 
 void on_apps_close_button_clicked(GtkButton *button, gpointer user_data)
 {
-    WindowAppsData *data = (WindowAppsData*)user_data;
+    WindowAppsData *data = (WindowAppsData *)user_data;
     if (!data) return;
 
-    LOG_INFO("Cerrando ventana de utilities apps");
-    window_apps_hide(data);
+    // «Cerrar» guarda igual que «Guardar». Antes descartaba lo elegido sin
+    // avisar, y lo que se había marcado no llegaba a instalarse.
+    on_apps_save_button_clicked(button, user_data);
+
+    // Si no se pudo guardar, «Guardar» deja la ventana abierta; «Cerrar» cierra siempre
+    if (data->window && gtk_widget_get_visible(GTK_WIDGET(data->window)))
+        window_apps_hide(data);
+}
+
+// Cierre de la ventana desde fuera (Alt+F4, gestor de ventanas): también guarda
+static gboolean on_apps_close_request(GtkWindow *window, gpointer user_data)
+{
+    on_apps_close_button_clicked(NULL, user_data);
+    return TRUE;    // la ventana ya está oculta: que GTK no haga nada más
 }
 
 void on_apps_save_button_clicked(GtkButton *button, gpointer user_data)
@@ -952,8 +1043,8 @@ void window_apps_collect_selected_apps_from_checkboxes(WindowAppsData *data)
         {"sublime_check", "sublime-text-4"},
         {"emacs_check", "emacs"},
         {"docker_check", "docker"},
-        {"pycharm_check", "pycharm-community-edition-bin"},
-        {"intellij_check", "intellij-idea-community-edition-bin"},
+        {"pycharm_check", "pycharm"},
+        {"intellij_check", "intellij-idea-oss"},
         {"android_studio_check", "android-studio"},
         {"netbeans_check", "netbeans"},
 
@@ -982,10 +1073,10 @@ void window_apps_collect_selected_apps_from_checkboxes(WindowAppsData *data)
         {"gnome_games_check", "gnome-games"},
         {"retroarch_check", "retroarch"},
         {"ppsspp_check", "ppsspp"},
-        {"duckstation_check", "duckstation-preview-latest-bin"},
+        {"duckstation_check", "duckstation-qt-bin"},
         {"pcsx2_check", "pcsx2-latest-bin"},
         {"rpcs3_check", "rpcs3-bin"},
-        {"shadps4_check", "shadps4-qtlauncher-bin"},
+        {"shadps4_check", "shadps4-bin"},
         {"snes9x_gtk_check", "snes9x-gtk"},
         {"zsnes_check", "zsnes"},
         {"citron_check", "eden-bin"},
@@ -1129,8 +1220,8 @@ void window_apps_apply_selections_to_checkboxes(WindowAppsData *data)
         {"sublime_check", "sublime-text-4"},
         {"emacs_check", "emacs"},
         {"docker_check", "docker"},
-        {"pycharm_check", "pycharm-community-edition-bin"},
-        {"intellij_check", "intellij-idea-community-edition-bin"},
+        {"pycharm_check", "pycharm"},
+        {"intellij_check", "intellij-idea-oss"},
         {"android_studio_check", "android-studio"},
         {"netbeans_check", "netbeans"},
 
@@ -1159,10 +1250,10 @@ void window_apps_apply_selections_to_checkboxes(WindowAppsData *data)
         {"gnome_games_check", "gnome-games"},
         {"retroarch_check", "retroarch"},
         {"ppsspp_check", "ppsspp"},
-        {"duckstation_check", "duckstation-preview-latest-bin"},
+        {"duckstation_check", "duckstation-qt-bin"},
         {"pcsx2_check", "pcsx2-latest-bin"},
         {"rpcs3_check", "rpcs3-bin"},
-        {"shadps4_check", "shadps4-qtlauncher-bin"},
+        {"shadps4_check", "shadps4-bin"},
         {"snes9x_gtk_check", "snes9x-gtk"},
         {"zsnes_check", "zsnes"},
         {"citron_check", "eden-bin"},
@@ -1274,9 +1365,15 @@ void window_apps_update_language(WindowAppsData *data)
     if (data->window_title)
         adw_window_title_set_title(data->window_title,
             i18n_t("Utilidades"));
-    if (data->packages_group)
-        adw_preferences_group_set_title(data->packages_group,
+    if (data->packages_title_label)
+        gtk_label_set_text(data->packages_title_label,
             i18n_t("Categorías de Paquetes"));
+    {
+        GObject *content = gtk_builder_get_object(data->builder, "clear_selection_content");
+        if (content)
+            adw_button_content_set_label(ADW_BUTTON_CONTENT(content), i18n_t("Limpiar selección"));
+    }
+    window_apps_update_count(data);
     if (data->search_entry)
         gtk_search_entry_set_placeholder_text(data->search_entry,
             i18n_t("Busca tu aplicación"));

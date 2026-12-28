@@ -11,9 +11,11 @@
 
 // Headers del proyecto
 #include "config.h"
+#include "variables_utils.h"
 #include "window.h"
 #include "carousel.h"
 #include "window_hardware.h"
+#include "window_extras.h"
 #include "page1.h"
 #include "page2.h"
 #include "page3.h"
@@ -93,6 +95,15 @@ static void cleanup_application(void)
         g_app_carousel_manager = NULL;
     }
 
+    // Dejar en disco el último estado de la configuración (solo escribe si
+    // cambió desde el último volcado).
+    GError *flush_error = NULL;
+    if (!vars_flush(&flush_error)) {
+        LOG_WARNING("No se pudo escribir variables.sh al cerrar: %s",
+                    flush_error ? flush_error->message : "error desconocido");
+        g_clear_error(&flush_error);
+    }
+
     LOG_INFO("Recursos limpiados correctamente");
 }
 
@@ -167,7 +178,30 @@ static void quit_action(GSimpleAction *action, GVariant *parameter, gpointer use
 // Función principal de activación
 static void activate_cb(GtkApplication *app)
 {
+    // La aplicación es de instancia única: si se lanza de nuevo, "activate"
+    // llega a esta misma instancia. Sin esta comprobación se reconstruía toda
+    // la interfaz encima de la existente (fuga y estado global pisado).
+    GtkWindow *existing_window = gtk_application_get_active_window(app);
+    if (existing_window) {
+        gtk_window_present(existing_window);
+        return;
+    }
+
     LOG_INFO("Iniciando aplicación %s v%s", arcris_get_app_name(), arcris_get_app_version());
+
+    // Con gestores de ventanas de X11 que no reservan sitio para la sombra de
+    // las ventanas de GTK (openbox, i3…), la sombra queda recortada y solo se
+    // ve un resto oscuro en cada esquina redondeada: parece que el borde no
+    // cierra. Quien lanza el programa en un entorno así (arcris-livecd.sh) lo
+    // indica con ARCRIS_SIN_SOMBRA=1 y las ventanas se dibujan sin sombra.
+    if (g_strcmp0(g_getenv("ARCRIS_SIN_SOMBRA"), "1") == 0) {
+        GtkCssProvider *sin_sombra = gtk_css_provider_new();
+        gtk_css_provider_load_from_string(sin_sombra,
+            "window.csd, window.csd:backdrop { box-shadow: none; }");
+        gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+            GTK_STYLE_PROVIDER(sin_sombra), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(sin_sombra);
+    }
 
     // Configurar tema de iconos personalizados para recoloreado automático
     GtkIconTheme *icon_theme = gtk_icon_theme_get_for_display(gdk_display_get_default());
@@ -228,6 +262,7 @@ static void activate_cb(GtkApplication *app)
 
     // Inicializar variables de drivers automáticamente (similar a INSTALLATION_TYPE="TERMINAL")
     window_hardware_init_auto_variables();
+    window_extras_init_default_variables();
 
     // Verificar que la inicialización fue exitosa
     if (!g_app_carousel_manager->is_initialized) {

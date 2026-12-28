@@ -15,13 +15,15 @@ typedef struct _Page6Data {
     // Widgets de configuración del sistema
     AdwActionRow *kernel_row;
     AdwActionRow *drivers_row;
+    AdwActionRow *extras_row;
     AdwActionRow *repos_row;
     AdwStatusPage *status_page;
-    AdwSwitchRow *essential_apps_switch;
+    AdwActionRow *essential_apps_row;
     // office_switch eliminado - no existe en el UI
     AdwSwitchRow *utilities_switch;
     GtkButton *kernel_button;
     GtkButton *driver_hardware_button;
+    GtkButton *extras_button;
     GtkButton *essential_apps_button;
     // office_button eliminado - no existe en el UI
     GtkButton *utilities_button;
@@ -106,7 +108,6 @@ void on_repository_button_clicked(GtkButton *button, gpointer user_data);
 void page6_open_repos_window(Page6Data *data);
 
 // Callbacks para switches
-void on_essential_apps_switch_toggled(GObject *object, GParamSpec *pspec, gpointer user_data);
 // void on_office_switch_toggled eliminado - office_switch no existe en el UI
 void on_utilities_switch_toggled(GObject *object, GParamSpec *pspec, gpointer user_data);
 

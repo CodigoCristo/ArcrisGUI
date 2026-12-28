@@ -10,7 +10,6 @@
 static WindowProgramExtraData *global_program_extra_data = NULL;
 
 // Constantes
-#define VARIABLES_FILE_PATH "./data/bash/variables.sh"
 
 WindowProgramExtraData* window_program_extra_new(void)
 {
@@ -39,6 +38,7 @@ void window_program_extra_init(WindowProgramExtraData *data)
     if (!gtk_builder_add_from_resource(data->builder, "/org/gtk/arcris/window_program_extra.ui", &error)) {
         LOG_ERROR("Error cargando UI de programas extra: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
+        g_clear_object(&data->builder);
         return;
     }
     
@@ -179,9 +179,16 @@ void window_program_extra_setup_textview(WindowProgramExtraData *data)
     LOG_INFO("TextView principal de programas extra configurado");
 }
 
+static gboolean on_program_extra_close_request(GtkWindow *window, gpointer user_data);
+
 void window_program_extra_connect_signals(WindowProgramExtraData *data)
 {
     if (!data) return;
+
+    // Cerrar la ventana desde fuera (Alt+F4, gestor de ventanas) también guarda
+    if (data->window)
+        g_signal_connect(data->window, "close-request",
+                         G_CALLBACK(on_program_extra_close_request), data);
     
     // Conectar señales de botones
     if (data->close_button) {
@@ -212,9 +219,8 @@ gboolean window_program_extra_load_programs_from_file(WindowProgramExtraData *da
     
     GError *error = NULL;
     gchar *content = NULL;
-    gsize length;
     
-    if (g_file_get_contents(VARIABLES_FILE_PATH, &content, &length, &error)) {
+    if (vars_read_text(&content)) {
         // Buscar la línea EXTRA_PROGRAMS=
         gchar **lines = g_strsplit(content, "\n", -1);
         gchar *programs_text = NULL;
@@ -241,8 +247,11 @@ gboolean window_program_extra_load_programs_from_file(WindowProgramExtraData *da
                             program++;
                         }
                         if (strlen(program) > 0) {
+                            // Deshacer el escapado de bash aplicado al guardar
+                            gchar *plain = vars_unescape_value(program);
                             if (text->len > 0) g_string_append(text, " ");
-                            g_string_append(text, program);
+                            g_string_append(text, plain);
+                            g_free(plain);
                         }
                     }
                     
@@ -291,9 +300,8 @@ gboolean window_program_extra_save_programs_to_file(WindowProgramExtraData *data
     // Leer archivo variables.sh actual
     GError *error = NULL;
     gchar *content = NULL;
-    gsize length;
     
-    if (!g_file_get_contents(VARIABLES_FILE_PATH, &content, &length, &error)) {
+    if (!vars_read_text(&content)) {
         LOG_ERROR("No se pudo leer variables.sh: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
         if (text) g_free(text);
@@ -314,7 +322,11 @@ gboolean window_program_extra_save_programs_to_file(WindowProgramExtraData *data
             gchar *word = g_strstrip(words[i]);
             if (strlen(word) > 0) {
                 if (i > 0) g_string_append(array_content, " ");
-                g_string_append_printf(array_content, "\"%s\"", word);
+                // Escapar para bash: el texto lo escribe el usuario y el
+                // archivo se carga con "source".
+                gchar *escaped_word = vars_escape_value(word);
+                g_string_append_printf(array_content, "\"%s\"", escaped_word);
+                g_free(escaped_word);
             }
         }
         
@@ -373,7 +385,7 @@ gboolean window_program_extra_save_programs_to_file(WindowProgramExtraData *data
     
     // Guardar archivo actualizado
     vars_trim_trailing_newlines(new_content);
-    gboolean success = g_file_set_contents(VARIABLES_FILE_PATH, new_content->str, -1, &error);
+    gboolean success = vars_write_file(new_content->str, &error);
     
     if (success) {
         if (data->programs_text) g_free(data->programs_text);
@@ -417,11 +429,23 @@ void window_program_extra_set_programs_text(WindowProgramExtraData *data, const 
 
 void on_program_extra_close_button_clicked(GtkButton *button, gpointer user_data)
 {
-    WindowProgramExtraData *data = (WindowProgramExtraData*)user_data;
+    WindowProgramExtraData *data = (WindowProgramExtraData *)user_data;
     if (!data) return;
-    
-    LOG_INFO("Cerrando ventana de programas extra");
-    window_program_extra_hide(data);
+
+    // «Cerrar» guarda igual que «Guardar». Antes descartaba lo elegido sin
+    // avisar, y lo que se había marcado no llegaba a instalarse.
+    on_program_extra_save_button_clicked(button, user_data);
+
+    // Si no se pudo guardar, «Guardar» deja la ventana abierta; «Cerrar» cierra siempre
+    if (data->window && gtk_widget_get_visible(GTK_WIDGET(data->window)))
+        window_program_extra_hide(data);
+}
+
+// Cierre de la ventana desde fuera (Alt+F4, gestor de ventanas): también guarda
+static gboolean on_program_extra_close_request(GtkWindow *window, gpointer user_data)
+{
+    on_program_extra_close_button_clicked(NULL, user_data);
+    return TRUE;    // la ventana ya está oculta: que GTK no haga nada más
 }
 
 void on_program_extra_save_button_clicked(GtkButton *button, gpointer user_data)

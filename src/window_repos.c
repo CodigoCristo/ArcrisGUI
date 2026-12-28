@@ -14,7 +14,7 @@ static WindowReposData *global_repos_data = NULL;
 static void show_error_dialog(WindowReposData *data, const gchar *title, const gchar *body)
 {
     AdwDialog *dialog = adw_alert_dialog_new(title, body);
-    adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", "Aceptar");
+    adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", i18n_t("Aceptar"));
     adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "ok");
     adw_dialog_present(dialog, GTK_WIDGET(data->window));
 }
@@ -61,6 +61,8 @@ static gchar* escape_for_bash_var(const gchar *text)
             g_string_append(result, "\\\\");
         else if (*p == '$')
             g_string_append(result, "\\$");
+        else if (*p == '`')
+            g_string_append(result, "\\`");  /* evita sustitución de comandos */
         else
             g_string_append_c(result, *p);
     }
@@ -106,8 +108,11 @@ static void on_switch_or_toggle_changed(GObject *obj, GParamSpec *pspec, gpointe
 
 static void on_mirror_mode_toggled(GtkToggleButton *button, gpointer user_data)
 {
-    (void)button;
     WindowReposData *data = (WindowReposData *)user_data;
+
+    // El handler está conectado a los dos botones del grupo: al cambiar de
+    // modo llega dos veces. Procesar solo el botón que queda activo.
+    if (!gtk_toggle_button_get_active(button)) return;
 
     gboolean is_manual = gtk_toggle_button_get_active(data->manual_button);
 
@@ -234,6 +239,7 @@ void window_repos_init(WindowReposData *data)
     if (!gtk_builder_add_from_resource(data->builder, "/org/gtk/arcris/window_repos.ui", &error)) {
         LOG_ERROR("Error cargando UI de repositorios: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
+        g_clear_object(&data->builder);
         return;
     }
 
@@ -313,7 +319,7 @@ void window_repos_init_defaults(void)
     GError *error = NULL;
     gchar *file_content = NULL;
 
-    if (!g_file_get_contents(VARIABLES_FILE_PATH, &file_content, NULL, &error)) {
+    if (!vars_read_text(&file_content)) {
         LOG_ERROR("No se pudo leer variables.sh para defaults de repos: %s",
                   error ? error->message : "Unknown error");
         if (error) g_error_free(error);
@@ -345,7 +351,7 @@ void window_repos_init_defaults(void)
         if (!has_mode)    g_string_append(content, "REPOS_MIRROR_MODE=\"auto\"\n");
         if (!has_custom)  g_string_append(content, "\nREPOS_MIRROR_CUSTOM=\"\"\n");
 
-        if (!g_file_set_contents(VARIABLES_FILE_PATH, content->str, -1, &error)) {
+        if (!vars_write_file(content->str, &error)) {
             LOG_ERROR("Error escribiendo defaults de repos: %s",
                       error ? error->message : "Unknown error");
             if (error) g_error_free(error);
@@ -382,7 +388,7 @@ void on_repos_save_button_clicked(GtkButton *button, gpointer user_data)
     // Validar y guardar mirrorlist (solo en modo manual)
     // -----------------------------------------------------------------------
     if (!data->mirrorlist_textview) {
-        show_error_dialog(data, "Error", "No se pudo acceder al campo de mirrorlist.");
+        show_error_dialog(data, i18n_t("Error"), i18n_t("No se pudo acceder al campo de mirrorlist."));
         return;
     }
 
@@ -409,10 +415,10 @@ void on_repos_save_button_clicked(GtkButton *button, gpointer user_data)
     GError *error = NULL;
     gchar *file_content = NULL;
 
-    if (!g_file_get_contents(VARIABLES_FILE_PATH, &file_content, NULL, &error)) {
+    if (!vars_read_text(&file_content)) {
         LOG_ERROR("No se pudo leer variables.sh: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
-        show_error_dialog(data, "Error", "No se pudo leer el archivo de configuración.");
+        show_error_dialog(data, i18n_t("Error"), i18n_t("No se pudo leer el archivo de configuración."));
         g_free(mirror_escaped);
         return;
     }
@@ -420,13 +426,15 @@ void on_repos_save_button_clicked(GtkButton *button, gpointer user_data)
     GString *content = g_string_new(file_content);
     g_free(file_content);
 
-    vars_upsert_after(content, "REPOS_MIRROR_CUSTOM", mirror_escaped, "REPOS_MIRROR_MODE");
+    // mirror_escaped ya está escapado para bash (incluye "\n" literales):
+    // usar la variante raw para no escaparlo dos veces.
+    vars_upsert_after_raw(content, "REPOS_MIRROR_CUSTOM", mirror_escaped, "REPOS_MIRROR_MODE");
     g_free(mirror_escaped);
 
-    if (!g_file_set_contents(VARIABLES_FILE_PATH, content->str, -1, &error)) {
+    if (!vars_write_file(content->str, &error)) {
         LOG_ERROR("Error guardando variables.sh: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
-        show_error_dialog(data, "Error", "No se pudo guardar el archivo de configuración.");
+        show_error_dialog(data, i18n_t("Error"), i18n_t("No se pudo guardar el archivo de configuración."));
         g_string_free(content, TRUE);
         return;
     }
@@ -462,7 +470,7 @@ void window_repos_update_language(WindowReposData *data)
     if (data->mirrorlist_expander) {
         adw_preferences_row_set_title(ADW_PREFERENCES_ROW(data->mirrorlist_expander),
             i18n_t("Mirrorlist Oficiales"));
-        adw_action_row_set_subtitle(ADW_ACTION_ROW(data->mirrorlist_expander),
+        adw_expander_row_set_subtitle(data->mirrorlist_expander,
             i18n_t("Lista de espejos oficiales de Arch Linux"));
     }
     if (data->auto_button)

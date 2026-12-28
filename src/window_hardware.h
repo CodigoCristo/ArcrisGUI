@@ -13,7 +13,6 @@ typedef enum {
     VIDEO_DRIVER_NVIDIA_580XX,
     VIDEO_DRIVER_NVIDIA_470XX,
     VIDEO_DRIVER_NVIDIA_390XX,
-    VIDEO_DRIVER_NVIDIA_340XX,
     VIDEO_DRIVER_MESA_AMBER,
     VIDEO_DRIVER_VIRTUAL_MACHINE
 } VideoDriverType;
@@ -136,6 +135,10 @@ gboolean window_hardware_init_default_variables(void);
 // Función para inicialización automática al inicio de la aplicación
 gboolean window_hardware_init_auto_variables(void);
 
+// Elige el driver de video según la gráfica detectada y el kernel
+// seleccionado, salvo que el usuario ya lo haya elegido a mano.
+void window_hardware_auto_select_video_driver(void);
+
 // Callbacks de botones
 void on_hardware_close_button_clicked(GtkButton *button, gpointer user_data);
 void on_hardware_save_button_clicked(GtkButton *button, gpointer user_data);
@@ -157,6 +160,7 @@ void window_hardware_log_driver_change(const char *component, const char *old_dr
 
 // Función para obtener la instancia global
 WindowHardwareData* window_hardware_get_instance(void);
+WindowHardwareData* window_hardware_peek_instance(void);
 
 // Función de actualización de idioma
 void window_hardware_update_language(WindowHardwareData *data);

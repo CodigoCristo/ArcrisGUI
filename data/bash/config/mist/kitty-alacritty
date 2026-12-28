@@ -1,0 +1,69 @@
+#!/bin/sh
+# ================================================================================================
+# kitty-alacritty — Hace que Mist abra Alacritty cuando pide «kitty»
+# ================================================================================================
+# Arcris instala Mist con Alacritty como terminal, pero Mist 0.6.1 lleva el nombre
+# «kitty» escrito dentro de sus programas, sin opción para cambiarlo. Lo llama en:
+#
+#   Ajustes     cambiar la contraseña, limpiar la caché de paquetes, actualizar Mist
+#   Archivos    «Abrir terminal aquí»
+#   Inicio      programas que piden terminal (Terminal=true en su .desktop)
+#   Compositor  la terminal desplegable, si el atajo no dice otra orden
+#
+# Sin un «kitty» esas funciones no hacen nada, y sin avisar. Este script ocupa su
+# lugar: recibe las opciones tal como Mist se las pasa a kitty y arranca Alacritty
+# con las suyas equivalentes.
+#
+#   kitty                        →  alacritty
+#   kitty -e ORDEN…              →  alacritty -e ORDEN…
+#   kitty ORDEN…                 →  alacritty -e ORDEN…
+#   kitty --directory CARPETA    →  alacritty --working-directory CARPETA
+#   kitty --class NOMBRE         →  alacritty --class NOMBRE
+#   kitty --title TÍTULO         →  alacritty --title TÍTULO
+#   kitty --hold                 →  alacritty --hold
+#
+# Arcris lo deja en /usr/local/share/arcris-mist/ y NO en el PATH del sistema:
+# mist-sesion lo enlaza como «kitty» solo dentro de la sesión de Mist, y solo si
+# no hay un kitty de verdad instalado (si lo instalas, Mist usa el de verdad).
+
+# Las opciones se van pasando del principio de la lista al final, ya traducidas.
+# «quedan» cuenta las que faltan por mirar.
+quedan=$#
+while [ "$quedan" -gt 0 ]; do
+    opcion=$1
+    shift
+    quedan=$((quedan - 1))
+    case "$opcion" in
+        --directory | -d | --working-directory)
+            set -- "$@" --working-directory "$1"; shift; quedan=$((quedan - 1)) ;;
+        --directory=* | --working-directory=*)
+            set -- "$@" --working-directory "${opcion#*=}" ;;
+        --class | --app-id)
+            set -- "$@" --class "$1"; shift; quedan=$((quedan - 1)) ;;
+        --class=* | --app-id=*)
+            set -- "$@" --class "${opcion#*=}" ;;
+        --title | -T)
+            set -- "$@" --title "$1"; shift; quedan=$((quedan - 1)) ;;
+        --title=*)
+            set -- "$@" --title "${opcion#*=}" ;;
+        --hold)
+            set -- "$@" --hold ;;
+        # Opciones de kitty con valor y sin equivalente: se saltan con su valor
+        -o | --override | -c | --config | --session | --name | --listen-on | --instance-group)
+            shift; quedan=$((quedan - 1)) ;;
+        # Cualquier otra opción de kitty: se ignora
+        -e) ;;
+        -*) ;;
+        # Lo primero que no es una opción es la orden a ejecutar, con todo lo que la sigue
+        *)
+            set -- "$@" -e "$opcion"
+            while [ "$quedan" -gt 0 ]; do
+                resto=$1
+                shift
+                quedan=$((quedan - 1))
+                set -- "$@" "$resto"
+            done
+            ;;
+    esac
+done
+exec alacritty "$@"

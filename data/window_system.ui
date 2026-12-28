@@ -3,7 +3,7 @@
   <object class="AdwApplicationWindow" id="appBaseListWindow">
     <property name="title">Aplicaciones Base</property>
     <property name="default-width">550</property>
-    <property name="default-height">370</property>
+    <property name="default-height">310</property>
     <property name="modal">true</property>
     <property name="resizable">false</property>
     <property name="deletable">false</property>
@@ -50,24 +50,6 @@
                 <!-- Grupo -->
                 <child>
                   <object class="AdwPreferencesGroup" id="shell_group">
-
-                    <child>
-                      <object class="AdwComboRow" id="shell_combo">
-                        <property name="title">Shell del sistema</property>
-                        <property name="model">
-                          <object class="GtkStringList">
-                            <items>
-                              <item>bash</item>
-                              <item>dash</item>
-                              <item>ksh</item>
-                              <item>fish</item>
-                              <item>zsh</item>
-                            </items>
-                          </object>
-                        </property>
-                        <property name="selected">0</property>
-                      </object>
-                    </child>
 
                     <child>
                     <object class="AdwSwitchRow" id="filesystems_switch">

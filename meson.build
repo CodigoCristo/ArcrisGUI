@@ -1,6 +1,13 @@
 
 project('Arcris', 'c',
-  version : '0.1')
+  version : '0.1',
+  default_options : [
+    # Sin esto meson compila en modo debug (-O0). debugoptimized = -O2 -g.
+    # Un PKGBUILD que use arch-meson sigue imponiendo sus propias opciones.
+    'buildtype=debugoptimized',
+    'c_std=gnu11',
+    'warning_level=1',
+  ])
 
 
 

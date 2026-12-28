@@ -135,9 +135,16 @@ void window_kernel_setup_widgets(WindowKernelData *data)
 }
 
 // Función para conectar señales
+static gboolean on_kernel_close_request(GtkWindow *window, gpointer user_data);
+
 void window_kernel_connect_signals(WindowKernelData *data)
 {
     if (!data) return;
+
+    // Cerrar la ventana desde fuera (Alt+F4, gestor de ventanas) también guarda
+    if (data->window)
+        g_signal_connect(data->window, "close-request",
+                         G_CALLBACK(on_kernel_close_request), data);
     
     // Conectar señales de botones
     if (data->close_button) {
@@ -193,7 +200,7 @@ void window_kernel_hide(WindowKernelData *data)
 {
     if (!data || !data->window) return;
     
-    gtk_window_close(data->window);
+    gtk_widget_set_visible(GTK_WIDGET(data->window), FALSE);
     
     LOG_INFO("WindowKernel ocultada");
 }
@@ -307,7 +314,7 @@ KernelType window_kernel_get_kernel_from_name(const char* name)
 {
     if (!name) return KERNEL_LINUX;
     
-    for (int i = 0; i < sizeof(KERNEL_NAMES) / sizeof(KERNEL_NAMES[0]); i++) {
+    for (gsize i = 0; i < G_N_ELEMENTS(KERNEL_NAMES); i++) {
         if (g_strcmp0(name, KERNEL_NAMES[i]) == 0) {
             return (KernelType)i;
         }
@@ -329,10 +336,9 @@ gboolean window_kernel_load_from_variables(WindowKernelData *data)
     
     GError *error = NULL;
     gchar *config_content = NULL;
-    const gchar *config_path = "data/bash/variables.sh";
     
     // Leer el archivo variables.sh
-    if (!g_file_get_contents(config_path, &config_content, NULL, &error)) {
+    if (!vars_read_text(&config_content)) {
         LOG_WARNING("No se pudo leer variables.sh: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
         return FALSE;
@@ -378,11 +384,10 @@ gboolean window_kernel_save_kernel_variable(KernelType kernel)
 {
     GError *error = NULL;
     gchar *config_content = NULL;
-    const gchar *config_path = "data/bash/variables.sh";
     const char *kernel_name = window_kernel_get_kernel_name(kernel);
     
     // Leer el archivo actual
-    if (!g_file_get_contents(config_path, &config_content, NULL, &error)) {
+    if (!vars_read_text(&config_content)) {
         LOG_ERROR("Error al leer archivo de configuración: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
         return FALSE;
@@ -419,7 +424,7 @@ gboolean window_kernel_save_kernel_variable(KernelType kernel)
 
     g_strfreev(lines);
     vars_trim_trailing_newlines(result);
-    gboolean success = g_file_set_contents(config_path, result->str, -1, &error);
+    gboolean success = vars_write_file(result->str, &error);
     if (!success) {
         LOG_ERROR("Error al escribir archivo de configuración: %s", error ? error->message : "Unknown error");
         if (error) g_error_free(error);
@@ -444,9 +449,22 @@ gboolean window_kernel_save_to_variables(WindowKernelData *data)
 void on_kernel_close_button_clicked(GtkButton *button, gpointer user_data)
 {
     WindowKernelData *data = (WindowKernelData *)user_data;
-    
-    LOG_INFO("Botón cerrar presionado en WindowKernel");
-    window_kernel_hide(data);
+    if (!data) return;
+
+    // «Cerrar» guarda igual que «Guardar». Antes descartaba lo elegido sin
+    // avisar, y lo que se había marcado no llegaba a instalarse.
+    on_kernel_save_button_clicked(button, user_data);
+
+    // Si no se pudo guardar, «Guardar» deja la ventana abierta; «Cerrar» cierra siempre
+    if (data->window && gtk_widget_get_visible(GTK_WIDGET(data->window)))
+        window_kernel_hide(data);
+}
+
+// Cierre de la ventana desde fuera (Alt+F4, gestor de ventanas): también guarda
+static gboolean on_kernel_close_request(GtkWindow *window, gpointer user_data)
+{
+    on_kernel_close_button_clicked(NULL, user_data);
+    return TRUE;    // la ventana ya está oculta: que GTK no haga nada más
 }
 
 void on_kernel_save_button_clicked(GtkButton *button, gpointer user_data)
