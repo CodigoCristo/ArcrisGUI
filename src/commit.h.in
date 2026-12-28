@@ -1,0 +1,8 @@
+// commit.h — lo genera meson a partir de commit.h.in en cada compilación.
+//
+// ARCRIS_COMMIT es el commit de git del que sale este programa. El instalador
+// lo compara con el último de GitHub para saber si hay una versión más nueva
+// (src/page1.c). Compilado fuera de un repositorio de git vale "desconocido",
+// y entonces no se buscan actualizaciones.
+#pragma once
+#define ARCRIS_COMMIT "@VCS_TAG@"

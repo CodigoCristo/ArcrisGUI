@@ -14,9 +14,19 @@ xkbregistry = dependency('xkbregistry', required: true)
 pcre2 = dependency('libpcre2-8', required: true)
 
 
+# Commit de git del que sale el programa: queda grabado dentro del binario y
+# se revisa en cada compilación (ninja), no solo al configurar.
+commit_h = vcs_tag(
+  command: ['git', '-C', meson.project_source_root(), 'rev-parse', 'HEAD'],
+  fallback: 'desconocido',
+  input: 'commit.h.in',
+  output: 'commit.h',
+)
+
 # Incluir `arcris_resources_dep` directamente desde el ámbito global
 executable('arcris',
   [
+    commit_h,
     'main.c',
     'window.c',
     'carousel.c',

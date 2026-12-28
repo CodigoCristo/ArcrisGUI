@@ -41,11 +41,11 @@ Hay **dos formas de usarlo, y las dos instalan exactamente lo mismo**:
 3. Escribe esta orden:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/CodigoCristo/ArcrisGUI/test/arcris-livecd.sh | bash
+curl -fsSL https://raw.githubusercontent.com/CodigoCristo/ArcrisGUI/main/livecd.sh | bash
 ```
 
-La orden instala en memoria lo mínimo para abrir una ventana, descarga Arcris,
-lo compila y lo abre. No toca tu disco: eso solo ocurre cuando pulsas
+La orden instala en memoria lo mínimo para abrir una ventana, descarga la
+última versión de Arcris (rama `main`), la compila y la abre. No toca tu disco: eso solo ocurre cuando pulsas
 «Instalar Sistema» al final. El equipo (o la máquina virtual) necesita unos
 4 GB de RAM, porque en una ISO todo lo que se instala vive en la memoria.
 
@@ -75,6 +75,15 @@ explicado en [iso/LEEME.md](iso/LEEME.md).
 
 > Las capturas de esta página están hechas con la ISO de Arcris. Desde la ISO
 > oficial de Arch Linux el instalador es el mismo y los pasos también.
+
+### Siempre la última versión
+
+Arranques desde la ISO oficial de Arch Linux o desde la ISO de Arcris, el
+instalador comprueba al abrirse si hay una versión más nueva en este
+repositorio. Si la hay y aceptas, la descarga entera (programa, scripts y
+archivos de configuración), la compila y se reinicia con ella, sin que tengas
+que hacer nada más. Una ISO de Arcris de hace meses instala así lo mismo que
+una recién descargada.
 
 ## ✨ Qué puede instalar
 
@@ -248,7 +257,7 @@ ArcrisGUI/
 │   ├── *.ui             Interfaces GTK
 │   ├── bash/            Scripts que hacen la instalación
 │   └── img/             Imágenes del programa y capturas de esta página
-├── arcris-livecd.sh     Abre el instalador desde la ISO oficial de Arch Linux
+├── livecd.sh            Abre el instalador desde la ISO oficial de Arch Linux
 ├── iso/                 Construye la ISO de Arcris (ver iso/LEEME.md)
 ├── tests/               Pruebas del programa y de los scripts
 ├── tools/               Generadores de los temas (GRUB, Plymouth, Ly, SDDM…)

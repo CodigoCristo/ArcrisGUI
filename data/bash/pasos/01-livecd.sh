@@ -42,7 +42,10 @@ install_pacman_livecd_with_retry "rsync"
 
 # Mirrors más rápidos
 titulo "Actualizando mejores listas de Mirrors"
-if reflector --verbose --latest 6 --protocol https --sort rate --save /etc/pacman.d/mirrorlist; then
+# Hasta 3 intentos (no los 30 de una descarga de paquetes): si reflector no
+# puede, la instalación sigue igual con los mirrors que ya trae el LiveCD.
+if ARCRIS_MAX_INTENTOS=3 _reintentar "elegir los mirrors más rápidos (reflector)" "" \
+        reflector --verbose --latest 6 --protocol https --sort rate --save /etc/pacman.d/mirrorlist; then
     ok "Mirrors actualizados"
 else
     aviso "reflector falló: se sigue con la lista de mirrors que ya tenía el LiveCD"

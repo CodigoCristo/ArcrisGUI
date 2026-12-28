@@ -1,20 +1,21 @@
 #!/bin/bash
 # ================================================================================================
-# arcris-livecd.sh — Abre el instalador Arcris desde un LiveCD de Arch Linux
+# livecd.sh — Abre el instalador Arcris desde un LiveCD de Arch Linux
 # ================================================================================================
 # Instala solo lo necesario para compilar y abrir el programa, descarga la rama
-# "test", compila y lo abre.
+# oficial ("main"), compila y lo abre.
 #
 # Uso, desde el LiveCD y como root:
 #
-#   curl -fsSL https://raw.githubusercontent.com/CodigoCristo/ArcrisGUI/test/arcris-livecd.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/CodigoCristo/ArcrisGUI/main/livecd.sh | bash
 #
-# o, con el repositorio ya descargado:   ./arcris-livecd.sh
+# o, con el repositorio ya descargado:   ./livecd.sh
 #
 # Variables opcionales:
-#   ARCRIS_RAMA      rama a descargar (test)
+#   ARCRIS_RAMA      rama a descargar (main, la oficial)
 #   ARCRIS_CARPETA   dónde descargarla (/root/ArcrisGUI)
-#   ARCRIS_CURSOR    tamaño del puntero del ratón: 24, 30, 36, 48, 72 o 96 (36)
+#   ARCRIS_INTENTOS  veces que se reintenta una descarga que falla (10)
+#   ARCRIS_CURSOR    tamaño del puntero del ratón: 24, 30, 36, 48, 72 o 96 (48)
 #
 # La máquina virtual necesita unos 4GB de RAM: en un LiveCD todo lo que se
 # instala vive en la memoria.
@@ -22,7 +23,7 @@
 set -u
 
 ARCRIS_REPO="${ARCRIS_REPO:-https://github.com/CodigoCristo/ArcrisGUI.git}"
-ARCRIS_RAMA="${ARCRIS_RAMA:-test}"
+ARCRIS_RAMA="${ARCRIS_RAMA:-main}"
 ARCRIS_CARPETA="${ARCRIS_CARPETA:-/root/ArcrisGUI}"
 ARCRIS_CURSOR="${ARCRIS_CURSOR:-48}"
 
@@ -70,8 +71,76 @@ fatal() { echo ""; echo -e "${ROJO}✗ ERROR: $*${NORMAL}" >&2; exit 1; }
 
 [ "$EUID" -eq 0 ] || fatal "Hay que ejecutarlo como root (en el LiveCD de Arch ya lo eres)"
 command -v pacman >/dev/null 2>&1 || fatal "Este script es para un LiveCD de Arch Linux"
-curl -fsS --max-time 15 -o /dev/null https://archlinux.org \
-    || fatal "No hay conexión a internet. Con WiFi usa: iwctl"
+# ── Reintentos ─────────────────────────────────────────────────────────────────
+# Con un Wi-Fi que se corta a ratos, una descarga puede fallar a medias. Nada de
+# lo que hace este script con la red se da por perdido al primer fallo:
+#
+#   reintentar "qué se está haciendo" orden argumentos…
+#
+# SIN INTERNET no hay límite: se queda esperando el tiempo que haga falta. Mira
+# si ha vuelto cada 5 segundos, así que un corte de 15 o 30 segundos se retoma
+# casi al momento; cada minuto recuerda en pantalla que sigue esperando. Un
+# fallo ocurrido mientras no había red no cuenta como intento.
+#
+# CON INTERNET, si la orden falla se repite a los 5 segundos, hasta
+# ARCRIS_INTENTOS veces (10). Ese límite es para los fallos que no son de red
+# (un paquete que no existe, falta de memoria): repetirlos sin fin dejaría el
+# script dando vueltas para siempre.
+#
+# pacman y git continúan lo que ya tenían descargado: un reintento no empieza
+# de cero.
+ARCRIS_INTENTOS="${ARCRIS_INTENTOS:-10}"
+
+hay_internet() { curl -fsS --max-time 10 -o /dev/null https://archlinux.org 2>/dev/null; }
+
+# Espera, sin límite, a que haya internet. No dice nada si ya lo hay.
+esperar_internet() {
+    hay_internet && return 0
+    local segundos=0
+    info "Sin conexión a internet: esperando a que vuelva (se comprueba cada 5 segundos)…"
+    until hay_internet; do
+        sleep 5
+        segundos=$((segundos + 5))
+        if [ $((segundos % 60)) -eq 0 ]; then
+            info "Sigue sin conexión ($((segundos / 60)) min). Con Wi-Fi: iwctl · Para salir: Ctrl+C"
+        fi
+    done
+    info "Conexión restablecida: se continúa"
+}
+
+reintentar() {
+    local que="$1"; shift
+    local intento=1
+    while :; do
+        esperar_internet
+        "$@" && return 0
+        # ¿Falló porque se cortó la red? Entonces no cuenta: se espera y se repite
+        if ! hay_internet; then
+            info "Se cortó la conexión: $que"
+            continue
+        fi
+        [ "$intento" -lt "$ARCRIS_INTENTOS" ] || return 1
+        info "Falló: $que (intento $intento de $ARCRIS_INTENTOS). Se reintenta en 5 segundos…"
+        intento=$((intento + 1))
+        sleep 5
+    done
+}
+
+# git deja de esperar una descarga que lleva 30 segundos casi parada (menos de
+# 1 KB/s): así un corte de red acaba en fallo, y el fallo en reintento.
+git_red() { git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 "$@"; }
+
+# Al empezar no se espera sin fin: si nunca hubo conexión, lo que hace falta es
+# que la configures (con Wi-Fi, iwctl), y para eso necesitas la consola libre.
+# Se da un minuto por si el Wi-Fi solo estaba en uno de sus cortes.
+if ! hay_internet; then
+    info "Sin conexión a internet: se espera hasta 1 minuto por si vuelve…"
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        sleep 5
+        hay_internet && break
+    done
+    hay_internet || fatal "No hay conexión a internet. Con WiFi usa: iwctl"
+fi
 
 # ── 1. Espacio de trabajo ──────────────────────────────────────────────────────
 # El ISO de Arch guarda lo que se instala en memoria y solo reserva 256MiB.
@@ -93,8 +162,31 @@ else
 fi
 
 paso "Instalando dependencias"
-pacman -Sy --noconfirm archlinux-keyring || fatal "No se pudo actualizar la lista de paquetes"
-pacman -S --noconfirm --needed "${PAQUETES[@]}" || fatal "No se pudieron instalar las dependencias"
+reintentar "actualizar la lista de paquetes" pacman -Sy --noconfirm archlinux-keyring \
+    || fatal "No se pudo actualizar la lista de paquetes"
+
+# Mirrors más rápidos, antes de descargar lo demás: reflector prueba los 4
+# mirrors actualizados más recientemente y los ordena por velocidad real desde
+# tu conexión. El ISO de Arch ya lo trae. Es una mejora, no un requisito: tras
+# 3 intentos fallidos se sigue con los mirrors que ya había.
+paso "Eligiendo los mirrors más rápidos"
+command -v reflector >/dev/null 2>&1 \
+    || reintentar "instalar reflector" pacman -S --noconfirm --needed reflector
+if command -v reflector >/dev/null 2>&1 \
+   && ARCRIS_INTENTOS=3 reintentar "elegir los mirrors más rápidos" \
+        reflector --latest 4 --protocol https --sort rate --save /etc/pacman.d/mirrorlist; then
+    info "Mirrors elegidos:"
+    grep '^Server' /etc/pacman.d/mirrorlist | sed 's/^/      /'
+    # La lista de paquetes se vuelve a pedir, ahora a los mirrors nuevos
+    reintentar "actualizar la lista de paquetes" pacman -Syy --noconfirm \
+        || fatal "No se pudo actualizar la lista de paquetes"
+else
+    info "reflector no pudo: se sigue con los mirrors que ya tenía el LiveCD"
+fi
+
+paso "Instalando el resto de dependencias"
+reintentar "instalar las dependencias" pacman -S --noconfirm --needed "${PAQUETES[@]}" \
+    || fatal "No se pudieron instalar las dependencias"
 pacman -Scc --noconfirm >/dev/null 2>&1 || true     # liberar la memoria de las descargas
 
 # ── 3. Código ──────────────────────────────────────────────────────────────────
@@ -109,12 +201,12 @@ if [ -n "$AQUI" ] && [ -f "$AQUI/meson.build" ] && [ -f "$AQUI/data/bash/install
     paso "Usando el código de $ARCRIS_CARPETA"
 elif [ -d "$ARCRIS_CARPETA/.git" ]; then
     paso "Actualizando $ARCRIS_CARPETA (rama $ARCRIS_RAMA)"
-    git -C "$ARCRIS_CARPETA" fetch --depth 1 origin "$ARCRIS_RAMA" \
+    reintentar "descargar la rama $ARCRIS_RAMA" git_red -C "$ARCRIS_CARPETA" fetch --depth 1 origin "$ARCRIS_RAMA" \
         && git -C "$ARCRIS_CARPETA" checkout -q -B "$ARCRIS_RAMA" FETCH_HEAD \
         || fatal "No se pudo actualizar la rama $ARCRIS_RAMA"
 else
     paso "Descargando Arcris (rama $ARCRIS_RAMA)"
-    git clone --depth 1 --branch "$ARCRIS_RAMA" "$ARCRIS_REPO" "$ARCRIS_CARPETA" \
+    reintentar "descargar Arcris" git_red clone --depth 1 --branch "$ARCRIS_RAMA" "$ARCRIS_REPO" "$ARCRIS_CARPETA" \
         || fatal "No se pudo descargar la rama $ARCRIS_RAMA"
 fi
 
@@ -129,6 +221,11 @@ ninja -C build || fatal "La compilación falló"
 # ── 5. Abrir ───────────────────────────────────────────────────────────────────
 # Hay que lanzarlo desde la raíz del repositorio: ahí busca data/bash/install.sh.
 paso "Abriendo el instalador"
+# ARCRIS_ACTUALIZABLE=1 le dice al programa que puede actualizarse solo: si en
+# GitHub hay una versión más nueva que la que se acaba de compilar (por ejemplo
+# al volver a abrirlo otro día sin reiniciar), la descarga, la compila y se
+# reinicia con ella. Abierto a mano, sin esta variable, no lo ofrece.
+export ARCRIS_ACTUALIZABLE=1
 if [ "$HAY_GRAFICO" = true ]; then
     ./build/src/arcris
 else
@@ -185,4 +282,4 @@ EOF
 fi
 
 info "Registro de la instalación: $HOME/install.log"
-info "Para volver a abrirlo: cd $ARCRIS_CARPETA && ./arcris-livecd.sh"
+info "Para volver a abrirlo: cd $ARCRIS_CARPETA && ./livecd.sh"

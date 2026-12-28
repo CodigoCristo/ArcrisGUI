@@ -192,7 +192,7 @@ static void activate_cb(GtkApplication *app)
     // Con gestores de ventanas de X11 que no reservan sitio para la sombra de
     // las ventanas de GTK (openbox, i3…), la sombra queda recortada y solo se
     // ve un resto oscuro en cada esquina redondeada: parece que el borde no
-    // cierra. Quien lanza el programa en un entorno así (arcris-livecd.sh) lo
+    // cierra. Quien lanza el programa en un entorno así (livecd.sh) lo
     // indica con ARCRIS_SIN_SOMBRA=1 y las ventanas se dibujan sin sombra.
     if (g_strcmp0(g_getenv("ARCRIS_SIN_SOMBRA"), "1") == 0) {
         GtkCssProvider *sin_sombra = gtk_css_provider_new();

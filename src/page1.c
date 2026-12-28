@@ -5,9 +5,17 @@
 #include <unistd.h>
 #include <string.h>
 #include <gio/gio.h>
+#include <glib/gstdio.h>
+
+#include "commit.h"     // ARCRIS_COMMIT: el commit del que sale este programa
 
 #define ARCRIS_REMOTE_URL  "https://github.com/CodigoCristo/ArcrisGUI.git"
-#define ARCRIS_COMMIT_FILE "/usr/share/arcrisgui/commit"
+// Guion de actualización, guardado dentro del programa (data/actualizar.sh)
+#define ARCRIS_UPDATE_SCRIPT "/org/gtk/arcris/actualizar.sh"
+// Carpeta de las versiones descargadas, dentro de ~/.local/share
+#define ARCRIS_UPDATE_DIR  "arcris-actualizado"
+
+static gboolean is_git_sha(const gchar *text);
 
 // Variable global para datos de la página 1
 static Page1Data *g_page1_data = NULL;
@@ -147,6 +155,41 @@ static void connectivity_cancel(void)
 }
 
 // Función para actualizar la UI según el estado de internet
+// ¿Tiene sentido buscar una versión nueva?
+//
+// El instalador se actualiza a sí mismo: descarga el repositorio, lo compila y
+// se reinicia desde la versión nueva (ver «Actualización», más abajo). Para eso
+// hacen falta cuatro cosas:
+//
+//   1. Que quien lo lanza lo pida con ARCRIS_ACTUALIZABLE=1. Lo hacen livecd.sh
+//      y el lanzador de la ISO de Arcris. Quien lo abre a mano desde el código
+//      (./build/src/arcris) está desarrollando: no se le ofrece cambiar su
+//      programa por el de GitHub.
+//   2. Que no se acabe de actualizar (ARCRIS_RECIEN_ACTUALIZADO=1): evita que
+//      una actualización pida otra sin fin si algo no cuadra.
+//   3. Saber qué versión es esta: el commit grabado al compilar.
+//   4. Tener con qué descargar y compilar.
+static gboolean page1_update_possible(void)
+{
+    if (g_strcmp0(g_getenv("ARCRIS_ACTUALIZABLE"), "1") != 0)
+        return FALSE;
+    if (g_strcmp0(g_getenv("ARCRIS_RECIEN_ACTUALIZADO"), "1") == 0)
+        return FALSE;
+    if (!is_git_sha(ARCRIS_COMMIT))
+        return FALSE;
+
+    static const char *const TOOLS[] = { "bash", "git", "meson", "ninja", "cc" };
+    for (gsize i = 0; i < G_N_ELEMENTS(TOOLS); i++) {
+        gchar *path = g_find_program_in_path(TOOLS[i]);
+        if (!path) {
+            g_print("⏭ Falta '%s': no se buscan actualizaciones\n", TOOLS[i]);
+            return FALSE;
+        }
+        g_free(path);
+    }
+    return TRUE;
+}
+
 static void update_internet_ui(gboolean has_internet)
 {
     if (!g_page1_data) {
@@ -163,6 +206,12 @@ static void update_internet_ui(gboolean has_internet)
             gtk_widget_set_visible(g_page1_data->internet_label, FALSE);
         if (g_page1_data->no_internet_label)
             gtk_widget_set_visible(g_page1_data->no_internet_label, FALSE);
+
+        if (!g_page1_data->update_check_done && !page1_update_possible()) {
+            // Ver page1_update_possible: se pasa directo al botón Iniciar.
+            g_print("⏭ No se buscan actualizaciones en este arranque\n");
+            g_page1_data->update_check_done = TRUE;
+        }
 
         if (!g_page1_data->update_check_done) {
             // Primera vez con internet: verificar actualizaciones antes de mostrar Iniciar
@@ -400,45 +449,97 @@ void page1_update_language(void)
 
 // ── Actualización ──────────────────────────────────────────────────────────
 
+// La actualización vive entera dentro del programa:
+//
+//   - el guion que descarga y compila va guardado en los recursos del binario
+//     (data/actualizar.sh); aquí se copia a un archivo temporal y se ejecuta;
+//   - baja la rama principal del repositorio COMPLETA (programa, scripts,
+//     imágenes, .zip de configuración…) a ~/.local/share/arcris-actualizado
+//     y la compila ahí, sin root y sin tocar el sistema;
+//   - al terminar, este proceso se sustituye por el programa nuevo, lanzado
+//     desde la carpeta nueva: como los datos se buscan en la carpeta de
+//     trabajo, la versión nueva usa sus propios scripts.
+//
+// Si algo falla, se avisa y se sigue con la versión que hay.
+
+static void page1_update_failed(const gchar *reason)
+{
+    g_warning("Actualización fallida: %s", reason ? reason : "desconocido");
+
+    if (!g_page1_data) return;
+
+    if (g_page1_data->spinner)
+        gtk_widget_set_visible(g_page1_data->spinner, FALSE);
+    if (g_page1_data->update_check_label) {
+        gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
+            i18n_t("Error durante la actualización. Revisa la conexión."));
+        gtk_widget_remove_css_class(g_page1_data->update_check_label, "dim-label");
+        gtk_widget_add_css_class(g_page1_data->update_check_label, "error");
+        gtk_widget_set_visible(g_page1_data->update_check_label, TRUE);
+    }
+    // Permitir continuar con la versión actual
+    g_page1_data->is_update_mode = FALSE;
+    page1_start_internet_monitoring();
+}
+
+// Carpeta de las versiones descargadas (~/.local/share/arcris-actualizado)
+static gchar *page1_update_dir(void)
+{
+    return g_build_filename(g_get_user_data_dir(), ARCRIS_UPDATE_DIR, NULL);
+}
+
+// Sustituye este proceso por el programa recién compilado. Solo vuelve si no
+// se pudo; en ese caso todo queda como estaba.
+static void page1_exec_updated(void)
+{
+    gchar *base = page1_update_dir();
+    gchar *dir = g_build_filename(base, "actual", NULL);
+    gchar *bin = g_build_filename(dir, "build", "src", "arcris", NULL);
+    gchar *old_dir = g_get_current_dir();
+
+    if (g_file_test(bin, G_FILE_TEST_IS_EXECUTABLE) && chdir(dir) == 0) {
+        g_print("🔄 Reiniciando con la versión nueva: %s\n", bin);
+        g_setenv("ARCRIS_RECIEN_ACTUALIZADO", "1", TRUE);
+        char *argv[] = { bin, NULL };
+        execv(bin, argv);
+        // Si execv vuelve, falló: se regresa a la carpeta de antes
+        if (chdir(old_dir) != 0)
+            g_warning("No se pudo volver a %s", old_dir);
+        g_unsetenv("ARCRIS_RECIEN_ACTUALIZADO");
+    }
+
+    g_free(old_dir);
+    g_free(bin);
+    g_free(dir);
+    g_free(base);
+}
+
 static void on_update_install_done(GObject *source, GAsyncResult *result,
                                    gpointer user_data)
 {
     GSubprocess *proc = G_SUBPROCESS(source);
+    gchar *script_path = user_data;     // copia temporal del guion
     GError *error = NULL;
 
     g_subprocess_wait_finish(proc, result, &error);
 
-    if (!g_page1_data) {
-        if (error) g_error_free(error);
-        g_object_unref(proc);
-        return;
+    if (script_path) {
+        g_unlink(script_path);
+        g_free(script_path);
     }
 
     gboolean success = (error == NULL) &&
                        g_subprocess_get_if_exited(proc) &&
                        (g_subprocess_get_exit_status(proc) == 0);
 
-    if (success) {
-        // Relanzar arcris desvinculado, luego cerrar esta instancia
-        const char *relaunch[] = { "arcris", NULL };
-        g_spawn_async(NULL, (char **)relaunch, NULL,
-                      G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
-                      NULL, NULL, NULL, NULL);
-        g_application_quit(g_application_get_default());
-    } else {
-        if (g_page1_data->spinner)
-            gtk_widget_set_visible(g_page1_data->spinner, FALSE);
-        if (g_page1_data->update_check_label) {
-            gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-                i18n_t("Error durante la actualización. Revisa la conexión."));
-            gtk_widget_remove_css_class(g_page1_data->update_check_label, "dim-label");
-            gtk_widget_add_css_class(g_page1_data->update_check_label, "error");
-            gtk_widget_set_visible(g_page1_data->update_check_label, TRUE);
-        }
-        // La actualización falló: permitir continuar con la versión actual
-        g_page1_data->is_update_mode = FALSE;
-        page1_start_internet_monitoring();
-    }
+    if (success)
+        page1_exec_updated();   // no vuelve si todo va bien
+
+    gchar *base = page1_update_dir();
+    gchar *reason = g_strdup_printf("ver %s/actualizacion.log", base);
+    page1_update_failed(error ? error->message : reason);
+    g_free(reason);
+    g_free(base);
 
     if (error) g_error_free(error);
     g_object_unref(proc);
@@ -462,30 +563,47 @@ static void page1_start_update_install(void)
         gtk_widget_set_visible(g_page1_data->spinner, TRUE);
 
     GError *error = NULL;
-    GSubprocess *proc = g_subprocess_new(
-        G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE,
-        &error,
-        "update-arcris", NULL);
 
-    if (!proc) {
-        g_warning("No se pudo lanzar update-arcris: %s",
-                  error ? error->message : "desconocido");
-        if (error) g_error_free(error);
-        if (g_page1_data->spinner)
-            gtk_widget_set_visible(g_page1_data->spinner, FALSE);
-        if (g_page1_data->update_check_label) {
-            gtk_label_set_text(GTK_LABEL(g_page1_data->update_check_label),
-                i18n_t("Error: update-arcris no encontrado en el sistema"));
-            gtk_widget_remove_css_class(g_page1_data->update_check_label, "dim-label");
-            gtk_widget_add_css_class(g_page1_data->update_check_label, "error");
+    // El guion sale de dentro del programa a un archivo temporal. (No se le
+    // pasa a bash por la entrada estándar: git o meson podrían leerla.)
+    GBytes *script = g_resources_lookup_data(ARCRIS_UPDATE_SCRIPT,
+                                             G_RESOURCE_LOOKUP_FLAGS_NONE, &error);
+    gchar *script_path = NULL;
+    if (script) {
+        gint fd = g_file_open_tmp("arcris-actualizar-XXXXXX.sh", &script_path, &error);
+        if (fd >= 0) {
+            close(fd);
+            gsize size = 0;
+            const gchar *data = g_bytes_get_data(script, &size);
+            g_file_set_contents(script_path, data, size, &error);
         }
-        // No se puede actualizar: permitir continuar con la versión actual
-        g_page1_data->is_update_mode = FALSE;
-        page1_start_internet_monitoring();
+        g_bytes_unref(script);
+    }
+    if (error) {
+        page1_update_failed(error->message);
+        g_error_free(error);
+        if (script_path) { g_unlink(script_path); g_free(script_path); }
         return;
     }
 
-    g_subprocess_wait_async(proc, NULL, on_update_install_done, NULL);
+    gchar *base = page1_update_dir();
+    GSubprocessLauncher *launcher = g_subprocess_launcher_new(
+        G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE);
+    g_subprocess_launcher_setenv(launcher, "GIT_TERMINAL_PROMPT", "0", TRUE);
+    GSubprocess *proc = g_subprocess_launcher_spawn(launcher, &error,
+        "bash", script_path, ARCRIS_REMOTE_URL, base, NULL);
+    g_object_unref(launcher);
+    g_free(base);
+
+    if (!proc) {
+        page1_update_failed(error ? error->message : NULL);
+        if (error) g_error_free(error);
+        g_unlink(script_path);
+        g_free(script_path);
+        return;
+    }
+
+    g_subprocess_wait_async(proc, NULL, on_update_install_done, script_path);
 }
 
 static void on_update_run_response(AdwAlertDialog *dialog, const char *response,
@@ -529,6 +647,19 @@ static gboolean on_update_check_timeout(gpointer user_data)
     return G_SOURCE_REMOVE;
 }
 
+// Reintentos de la consulta a GitHub (además del primer intento)
+#define UPDATE_CHECK_MAX_ATTEMPTS  3
+#define UPDATE_CHECK_RETRY_SECONDS 5
+
+static guint g_update_check_attempt = 0;
+
+static gboolean on_update_check_retry(gpointer user_data)
+{
+    if (g_page1_data)
+        page1_start_update_check();
+    return G_SOURCE_REMOVE;
+}
+
 // Un SHA-1 de git son exactamente 40 dígitos hexadecimales
 static gboolean is_git_sha(const gchar *text)
 {
@@ -563,6 +694,24 @@ static void on_update_check_done(GObject *source, GAsyncResult *result,
     if (g_page1_data->spinner)
         gtk_widget_set_visible(g_page1_data->spinner, FALSE);
 
+    if ((error || !is_git_sha(stdout_buf)) &&
+        g_update_check_attempt < UPDATE_CHECK_MAX_ATTEMPTS) {
+        // Red inestable: la consulta a GitHub puede fallar aunque haya
+        // internet. Se repite unas pocas veces antes de darla por perdida;
+        // mientras, se sigue viendo «Buscando actualizaciones…».
+        g_update_check_attempt++;
+        g_print("⚠️ No se pudo consultar GitHub; reintento %u de %d en %d s\n",
+                g_update_check_attempt, UPDATE_CHECK_MAX_ATTEMPTS,
+                UPDATE_CHECK_RETRY_SECONDS);
+        if (g_page1_data->spinner)
+            gtk_widget_set_visible(g_page1_data->spinner, TRUE);
+        g_timeout_add_seconds(UPDATE_CHECK_RETRY_SECONDS, on_update_check_retry, NULL);
+        if (error) g_error_free(error);
+        g_free(stdout_buf);
+        g_object_unref(proc);
+        return;
+    }
+
     if (error || !is_git_sha(stdout_buf)) {
         // No se pudo conectar o git no disponible
         if (g_page1_data->update_check_label) {
@@ -585,20 +734,9 @@ static void on_update_check_done(GObject *source, GAsyncResult *result,
     // El output de git ls-remote es: "<sha>\tHEAD\n"
     gchar *remote_sha = g_strndup(stdout_buf, 40);
 
-    // Leer SHA local guardado por el PKGBUILD
-    gchar *local_sha = NULL;
-    GError *file_error = NULL;
-    gboolean has_updates = FALSE;
-
-    if (g_file_get_contents(ARCRIS_COMMIT_FILE, &local_sha, NULL, &file_error)) {
-        g_strstrip(local_sha);
-        has_updates = (g_strcmp0(remote_sha, local_sha) != 0);
-        g_free(local_sha);
-    } else {
-        // No existe el archivo → asumir que hay actualización
-        has_updates = TRUE;
-        if (file_error) g_error_free(file_error);
-    }
+    // El commit de este programa quedó grabado al compilar (commit.h)
+    gboolean has_updates = (g_strcmp0(remote_sha, ARCRIS_COMMIT) != 0);
+    g_print("🔎 Versión local %.12s, en GitHub %.12s\n", ARCRIS_COMMIT, remote_sha);
 
     GtkRoot *root = gtk_widget_get_root(g_page1_data->spinner);
 
